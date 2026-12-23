@@ -7,6 +7,7 @@ last_view; opt-in only; turning sync off leaves the Drive copy; the
 operations through in-process and HTTP. No Google credentials anywhere.
 """
 import json
+import shutil
 import threading
 import time
 from pathlib import Path
@@ -140,7 +141,7 @@ def test_a_new_machine_discovers_the_workspace_and_fetches_logs_only_when_opened
     assert a.call("drive_discover_workspaces")["workspaces"][0]["status"] == "linked"
 
 
-def test_a_flight_added_on_one_machine_appears_on_the_other_and_a_removal_follows(drive, machines, tmp_path):
+def test_a_flight_added_on_one_machine_appears_on_the_other_and_a_removal_is_deferred(drive, machines, tmp_path):
     a = machines("a")
     folder = _logs_folder(tmp_path)
     wid = _a_with_flights(a, folder)
@@ -156,16 +157,65 @@ def test_a_flight_added_on_one_machine_appears_on_the_other_and_a_removal_follow
     assert got["flights_added"] == new
     assert set(ws.list_flight_ids(b.ws_dir)) == set(ws.list_flight_ids(a.ws_dir))
 
-    # A flight that leaves one machine's workspace leaves the other's. (The
-    # remove_flights operation rescans, and a flight whose log is still
-    # reachable — on disk, or in the pool — comes straight back, as remove
-    # always has, Spec 02 §5.5; this is the removal itself.)
+    # A flight an older version removes on one machine (this one removes
+    # none, Spec 19 §4.2) stays on the other, whole, and isn't sent back.
     gone = ws.list_flight_ids(b.ws_dir)[0]
-    with b.active():
-        ws.remove_flight(b.ws_dir, gone)
+    shutil.rmtree(b.ws_dir / "flights" / gone)
     b.call("drive_sync_workspace")
-    got = a.call("drive_sync_workspace")["sync"]["pull"]
-    assert got["flights_removed"] == [gone] and gone not in ws.list_flight_ids(a.ws_dir)
+    kept = {p: p.read_bytes() for p in (a.ws_dir / "flights" / gone).rglob("*") if p.is_file()}
+    assert {"analysis.json", "sources.json"} <= {p.name for p in kept}
+    got = a.call("drive_sync_workspace")["sync"]
+    assert got["pull"]["flights_removal_deferred"] == [gone] and got["pull"]["deleted_locally"] == []
+    assert {p: p.read_bytes() for p in kept} == kept
+
+    def in_drive():
+        lay = ds.layout(drive)
+        [f] = drive.list_children(lay.workspaces_id)
+        files = {x.name: x for x in drive.list_children(f.id)}
+        man = json.loads(drive.download(files["manifest.json"].id))
+        return [n for n in files if gone in n], gone in {x["flight_id"] for x in man["flights"]}
+    assert in_drive() == ([], False)
+    # It stays so: over later syncs, a change of this flight here, and a full
+    # scan, which still finds its log.
+    a.call("exclude_flight", {"flight_id": gone, "reason": "gone elsewhere"})
+    a.call("include_flight", {"flight_id": gone})
+    p = a.ws_dir / "flights" / gone / "analysis.json"
+    p.write_text(p.read_text() + " ")
+    assert a.call("scan_workspace", {})["now_missing_flight_ids"] == []
+    assert not any(gone in d for d in a.call("drive_status")["workspace"]["pending_changes"])
+    again = a.call("drive_sync_workspace")["sync"]
+    assert not any(gone in d for d in again["push"]["pushed"]) and again["pull"]["flights_removal_deferred"] == []
+    assert in_drive() == ([], False)
+    rows = {r["flight_id"]: r for r in a.call("list_flights_with_status")["rows"]}
+    assert rows[gone]["removed_elsewhere"] is True and sum("removed_elsewhere" in r for r in rows.values()) == 1
+    b.call("drive_sync_workspace")
+    assert gone not in ws.list_flight_ids(b.ws_dir)
+    # Brought back there: an ordinary flight again on both.
+    (tmp_path / "again").mkdir()
+    src = ws.load_sources(a.ws_dir, gone).imports[0]
+    (tmp_path / "again" / src.filename).write_bytes((folder / src.filename).read_bytes())
+    b.call("add_log_folder", {"path": str(tmp_path / "again")})
+    assert b.call("scan_workspace", {})["new_flight_ids"] == [gone]
+    b.call("drive_sync_workspace")
+    assert a.call("drive_sync_workspace")["sync"]["pull"]["flights_removal_deferred"] == []
+    assert not any("removed_elsewhere" in r for r in a.call("list_flights_with_status")["rows"])
+
+
+def test_a_flights_documents_gone_from_drive_before_its_manifest_are_kept(drive, machines, tmp_path):
+    """The other machine trashes a flight's documents first and rewrites the
+    manifest last; a pull in between must not take the analysis away."""
+    a = machines("a")
+    _a_with_flights(a, _logs_folder(tmp_path))
+    a.call("drive_link_workspace")
+    fid = ws.list_flight_ids(a.ws_dir)[0]
+    [f] = drive.list_children(ds.layout(drive).workspaces_id)
+    for x in drive.list_children(f.id):
+        if x.name.startswith(f"flights/{fid}/"):
+            drive.trash(x.id)
+    before = (a.ws_dir / "flights" / fid / "analysis.json").read_bytes()
+    with a.active():
+        out = ds.pull(a.ws_dir, drive, a.ctx["registry_path"])
+    assert out["deleted_locally"] == [] and (a.ws_dir / "flights" / fid / "analysis.json").read_bytes() == before
 
 
 def test_offline_changes_wait_and_go_when_drive_is_back(drive, machines, tmp_path):

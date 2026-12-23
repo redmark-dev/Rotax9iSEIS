@@ -748,6 +748,7 @@ export function FlightView() {
               <section aria-label="Fuel pressure reference" style={{ fontSize: 13, padding: 12, border: "1px solid var(--border)", borderRadius: 8 }}>
                 <strong>Fuel pressure · {h.skyview_pressure?.assessment?.state ?? "Check reference"}</strong>
                 {h.skyview_pressure?.assessment && <> · {h.skyview_pressure.assessment.applicability} {h.skyview_pressure.assessment.slot} · Data inference: {h.skyview_pressure.inference.replace("_", " ")}</>}
+                {h.skyview_pressure?.assessment?.reason && <div>The SkyView configuration file {h.skyview_pressure.assessment.reason === "config_damaged" ? "is damaged" : "was written by a newer version"}. See Settings → Aircraft.</div>}
                 {h.skyview_pressure?.assessment?.state === "Plain entry" && <div>A pass here does not establish compliance with the manifold-relative limit.</div>}
                 {flightAnalysis.quality.filter(q => q.code === "FUEL_PRESS_NOT_MANIFOLD_REFERENCED" || q.code === "FUEL_SENSOR_ENTRY_PLAIN").map(q => <div key={q.code}>{q.message}</div>)}
               </section>

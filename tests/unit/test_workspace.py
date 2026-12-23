@@ -454,57 +454,6 @@ class TestScanWithRealLogs:
         assert second.auto_excluded == []
         assert len(ws.list_flight_ids(ws_dir)) == 1
 
-    def test_reclassify_existing_flights_removes_a_previously_ingested_ground_session(self, tmp_path):
-        """
-        Simulates a workspace scanned before scan_workspace() gained
-        ground-session filtering: a ground session already sitting in
-        flights/ as if it were a real flight, ingested by directly
-        constructing its FlightAnalysis/FlightSources rather than going
-        through (the now-filtering) scan_workspace. reclassify_existing_
-        flights() must remove it, record the exclusion, and leave the
-        genuine flight alone.
-        """
-        registry_path, root, ws_dir = self._new_workspace(tmp_path)
-        ground_session = LOGS_DIR / "log_20260825_194740_KAWO.csv"
-        if not ground_session.exists():
-            pytest.skip("ground-session fixture log not present locally")
-        folder = tmp_path / "logs"
-        folder.mkdir()
-        shutil.copy(_LOG_A, folder / _LOG_A.name)
-        shutil.copy(ground_session, folder / ground_session.name)
-        ws.add_log_folder(ws_dir, str(folder), registry_path)
-
-        engine_cfg = ws.load_engine_config("916iS")
-        for src in (_LOG_A, ground_session):
-            content = src.read_bytes()
-            fa = ws.analyze_flight(content, src.name, engine_cfg, "916iS")
-            ws.save_flight_analysis(ws_dir, fa)
-            ws.save_sources(ws_dir, ws.FlightSources(
-                flight_id=fa.flight_id,
-                imports=[ws.ImportRecord(source_key=ws._source_key(content), log_folder_path=str(folder),
-                                          relative_path=src.name, filename=src.name,
-                                          imported_at=ws._now(), via="sd_card")],
-            ))
-        assert len(ws.list_flight_ids(ws_dir)) == 2
-
-        reclassified = ws.reclassify_existing_flights(ws_dir)
-
-        assert len(reclassified) == 1
-        assert reclassified[0]["filename"] == ground_session.name
-        assert reclassified[0]["category"] == "ground_session"
-        assert len(ws.list_flight_ids(ws_dir)) == 1
-
-        exclusions = ws._exclusions.load_exclusions(ws_dir)
-        assert any(e["filename"] == ground_session.name for e in exclusions["entries"])
-
-        # Idempotent — nothing left to reclassify a second time.
-        assert ws.reclassify_existing_flights(ws_dir) == []
-
-        # A genuine rescan right after doesn't silently bring it back.
-        rescanned = ws.scan_workspace(ws_dir, registry_path)
-        assert rescanned.new_flight_ids == []
-        assert len(ws.list_flight_ids(ws_dir)) == 1
-
     def test_rescan_reanalyzes_flights_stale_relative_to_running_engine(self, tmp_path):
         registry_path, root, ws_dir = self._new_workspace(tmp_path)
         folder = tmp_path / "logs"
@@ -642,61 +591,6 @@ class TestScanWithRealLogs:
 
         manifest = ws.load_manifest(ws_dir)
         assert manifest.log_folders[0].reachable is False
-
-    def test_remove_missing_flight_requires_missing_flag(self, tmp_path):
-        registry_path, root, ws_dir = self._new_workspace(tmp_path)
-        folder = tmp_path / "logs"
-        folder.mkdir()
-        dest = folder / _LOG_A.name
-        shutil.copy(_LOG_A, dest)
-        ws.add_log_folder(ws_dir, str(folder), registry_path)
-        [fid] = ws.scan_workspace(ws_dir, registry_path).new_flight_ids
-
-        # present flight — refuses to remove
-        assert ws.remove_missing_flight(ws_dir, fid) is False
-        assert fid in ws.list_flight_ids(ws_dir)
-
-        dest.unlink()
-        ws.scan_workspace(ws_dir, registry_path)
-        assert ws.remove_missing_flight(ws_dir, fid) is True
-        assert fid not in ws.list_flight_ids(ws_dir)
-
-    def test_remove_flight_works_regardless_of_status_and_drops_exclusion(self, tmp_path):
-        registry_path, root, ws_dir = self._new_workspace(tmp_path)
-        folder = tmp_path / "logs"
-        folder.mkdir()
-        shutil.copy(_LOG_A, folder / _LOG_A.name)
-        ws.add_log_folder(ws_dir, str(folder), registry_path)
-        [fid] = ws.scan_workspace(ws_dir, registry_path).new_flight_ids
-
-        # present, non-missing flight — remove_missing_flight refuses, remove_flight doesn't
-        assert ws.remove_missing_flight(ws_dir, fid) is False
-        ws.exclude_flight(ws_dir, fid, "test exclusion")
-        assert any(e["flight_id"] == fid for e in ws.load_selection(ws_dir).excluded)
-
-        assert ws.remove_flight(ws_dir, fid) is True
-        assert fid not in ws.list_flight_ids(ws_dir)
-        assert all(e["flight_id"] != fid for e in ws.load_selection(ws_dir).excluded)
-
-        # removing again (already gone) reports False, doesn't raise
-        assert ws.remove_flight(ws_dir, fid) is False
-
-    def test_remove_flights_bulk_removes_and_drops_exclusions(self, tmp_path):
-        registry_path, root, ws_dir = self._new_workspace(tmp_path)
-        folder = tmp_path / "logs"
-        folder.mkdir()
-        shutil.copy(_LOG_A, folder / _LOG_A.name)
-        shutil.copy(_LOG_B, folder / _LOG_B.name)
-        ws.add_log_folder(ws_dir, str(folder), registry_path)
-        scanned = ws.scan_workspace(ws_dir, registry_path)
-        fid_a, fid_b = scanned.new_flight_ids
-        ws.exclude_flight(ws_dir, fid_a, "test exclusion")
-
-        removed = ws.remove_flights(ws_dir, [fid_a, fid_b, "not_a_real_id"])
-        assert set(removed) == {fid_a, fid_b}
-        assert fid_a not in ws.list_flight_ids(ws_dir)
-        assert fid_b not in ws.list_flight_ids(ws_dir)
-        assert ws.load_selection(ws_dir).excluded == []
 
     def test_load_workspace_rules_falls_back_to_shipped(self, tmp_path):
         registry_path, root, ws_dir = self._new_workspace(tmp_path)

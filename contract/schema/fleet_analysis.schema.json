@@ -9,6 +9,13 @@
   "properties": {
     "fleet_key": { "type": "string" },
     "pressure_counts": { "type": "object", "additionalProperties": { "type": "integer", "minimum": 0 } },
+    "aircraft_config_status": {
+      "type": "object",
+      "description": "Spec 19 §4.1 (v0.9): get_fleet and get_trends_panels, only while aircraft_config.json can't be used.",
+      "additionalProperties": false,
+      "required": ["state", "reason"],
+      "properties": { "state": { "enum": ["damaged", "unsupported"] }, "reason": { "type": "string" } }
+    },
     "flight_ids": { "type": "array", "items": { "type": "string" } },
     "excluded": {
       "type": "array",

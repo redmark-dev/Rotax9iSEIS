@@ -35,7 +35,7 @@ import threading
 import time
 from typing import Any, Optional
 
-from .. import __version__
+from .. import __build__, __version__
 from . import mcp_tools as T
 
 # Spec 17 §16.7: how often the tools look in Drive for another computer's
@@ -343,7 +343,7 @@ def _open_log_file():
         f = open(path, mode, encoding="utf-8", buffering=1)
     except OSError:
         return None
-    f.write(f"\n── slingology-eis mcp {__version__} started {datetime.now(timezone.utc).isoformat(timespec='seconds')} "
+    f.write(f"\n── slingology-eis mcp {__version__} (build {__build__}) started {datetime.now(timezone.utc).isoformat(timespec='seconds')} "
             f"pid {os.getpid()} (data root {loc.root}, {loc.source}) ──\n")
     return f
 
@@ -370,7 +370,7 @@ def main(*, workspace_arg: Optional[str] = None, aircraft_arg: Optional[str] = N
             sys.stderr = _Tee(sys.__stderr__, f)  # type: ignore[assignment]
             _REQUEST_LOG = f
     sys.stdout = sys.stderr
-    print(f"slingology-eis mcp {__version__}: stdio" + (f", pages on 127.0.0.1:{port}" if serve else ""), file=sys.stderr)
+    print(f"slingology-eis mcp {__version__} (build {__build__}): stdio" + (f", pages on 127.0.0.1:{port}" if serve else ""), file=sys.stderr)
     if serve:
         threading.Thread(target=_serve_pages, args=(workspace_arg, port), daemon=True, name="eis-http").start()
     server = Server(workspace_arg=workspace_arg, aircraft_arg=aircraft_arg)

@@ -14,14 +14,16 @@ const BROWSER = { host: "browser", engine_version: "1.0.1", host_version: "1.0.1
 const SERVER = { host: "server", engine_version: "1.0.1", host_version: "1.0.1",
   features: { data_location: true, add_folder_by_path: true, choose_folder: false, persistent_storage_status: false, download_url: true, folder_watching: false } };
 
-const state = vi.hoisted(() => ({ caps: null as unknown, folders: [] as unknown[], folderState: "connected", noWorkspace: false }));
+const state = vi.hoisted(() => ({ caps: null as unknown, folders: [] as unknown[], folderState: "connected", noWorkspace: false, rows: [] as unknown[], damaged: undefined as unknown }));
 
 vi.mock("../lib/engineClient", async () => {
   const actual = await vi.importActual<typeof import("../lib/engineClient")>("../lib/engineClient");
   const overrides: Record<string, unknown> = {
     getCapabilities: async () => state.caps,
     getActiveWorkspace: async () => ({ active: true, manifest: { ...workspaceManifest, log_folders: state.folders }, settings: workspaceSettings }),
-    listFlightsWithStatus: async () => ({ rows: [] }),
+    listFlightsWithStatus: async () => ({ rows: state.rows }),
+    getAircraftSummary: async () => ({ idents: [], raw_idents: [], aliases: [] }),
+    previewWorkspaceExport: async () => ({ identity_mentions: [], damaged_documents: state.damaged }),
     listExclusions: async () => ({ entries: [], summary: {} }),
     getImportInfo: async () => ({ imported: false }),
     getScanProgress: async () => ({ active: false }),
@@ -58,6 +60,8 @@ describe("capability gating", () => {
   beforeEach(() => {
     resetCapabilities();
     state.folders = [];
+    state.rows = [];
+    state.damaged = undefined;
     state.folderState = "connected";
     state.noWorkspace = false;
   });
@@ -174,5 +178,35 @@ describe("capability gating", () => {
     state.caps = SERVER;
     renderAt("/settings?tab=app", <Settings />);
     expect((await screen.findByTestId("app-runtime")).textContent).toContain("the local server");
+  });
+
+  const row = { flight_id: "f1", date: "2026-01-02", airport: "—", duration_min: 60, engine_hours: 10, insight_count: 0, worst_severity: null,
+    in_baselines: true, status: "analyzed", filename: "a.csv", log_folder: "/logs" };
+
+  it.each([["server", SERVER], ["browser", BROWSER]])("offers no removal in the %s host while the host says so, and says why", async (_, host) => {
+    state.caps = { ...host, features: { ...host.features, remove_recordings: false, remove_recordings_reason: "x" } };
+    state.rows = [row, { ...row, flight_id: "f2", removed_elsewhere: true }];
+    renderAt("/flights", <Flights />);
+    expect((await screen.findByTestId("removal-unavailable")).textContent).toContain("Removing recordings isn't available");
+    expect(screen.queryByTitle(/remove this flight/)).toBeNull();
+    expect(screen.queryAllByRole("checkbox")).toHaveLength(0);
+    expect(screen.getAllByTestId("removed-elsewhere")).toHaveLength(1);
+    expect(screen.getAllByTitle("click to exclude from reference")).toHaveLength(2);
+  });
+
+  it("offers removal where the host has it", async () => {
+    state.caps = { ...SERVER, features: { ...SERVER.features, remove_recordings: true } };
+    state.rows = [row];
+    renderAt("/flights", <Flights />);
+    expect(await screen.findByTitle(/remove this flight/)).toBeTruthy();
+    expect(screen.queryByTestId("removal-unavailable")).toBeNull();
+  });
+
+  it("names the engine build in About, and warns before exporting a damaged configuration", async () => {
+    state.caps = { ...SERVER, engine_version: "1.3.10", host_version: "1.3.10-config2" };
+    state.damaged = { "aircraft_config.json": { reason: "not_json" } };
+    renderAt("/settings?tab=app", <Settings />);
+    expect((await screen.findByTestId("app-engine-build")).textContent).toContain("1.3.10-config2");
+    expect((await screen.findByTestId("damaged-export")).textContent).toContain("It will be included exactly as it is");
   });
 });

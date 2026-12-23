@@ -1,6 +1,8 @@
 """Regressions for the Codex review of a97cded (R01–R07). Synthetic logs only."""
 from __future__ import annotations
 
+import shutil
+
 from slingology_eis import host, workspace as ws
 
 from .test_server import _flying_log_bytes, isolated_packaged_home  # noqa: F401
@@ -133,7 +135,7 @@ def _as_before_v030(ctx, fid, filename):
     from slingology_eis import exclusions as X
     d = ctx["workspace_dir"]
     key = next(i.source_key for i in ws.load_sources(d, fid).imports if i.filename == filename)
-    ws.remove_flight(d, fid)
+    shutil.rmtree(d / "flights" / fid)
     data = X.load_exclusions(d)
     data["entries"] = [e for e in data.get("entries", []) if e["filename"] != filename]
     data["entries"].append({"filename": filename, "source": "auto", "category": "ground_session", "source_key": key,

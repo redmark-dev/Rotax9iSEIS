@@ -15,6 +15,72 @@ flights whose stored result predates the running engine. Web-only changes don't 
 
 ---
 
+## 1.3.10, build `1.3.10-config2` — candidate, December 23, 2026
+
+**SkyView configuration integrity; recordings can no longer be removed** (issue #32 on the
+`redmark-dev/Rotax9iSEIS` fork: CR-003, CR-005, CR-006 and CR-011; Spec 19 v0.10, Spec 02 v0.35,
+Spec 01 v0.46, Spec 14 v0.32, Spec 03 v0.59, Spec 17 v0.13, Spec 04 v1.6).
+
+**Existing workspaces:** the engine version stays **1.3.10**. No flight needs re-analysis, and no
+fuel-pressure value, limit result or event changes. Settings → App → About shows the *Engine build*,
+which tells this build from the first 1.3.10. The configuration file is converted to its version 2 by
+the first change or Sync.
+
+### No longer possible
+
+- **Removing recordings is disabled everywhere**: on macOS, Linux, Windows and in the browser. The
+  operations are refused before anything is read, and Flights no longer offers *Remove*. To leave a
+  recording out of comparisons, click its mark under *In reference*.
+- A recording removed on another computer through Google Drive stays here, marked *Removed on another
+  computer, still here*, and is not sent back.
+- *Delete workspace* is unchanged.
+
+### SkyView configuration
+
+- Tail-number aliases now decide which recordings share a configuration. Grouping two tail numbers
+  applies the aircraft's exports and assignments to both, and the page says how many recordings
+  changed. Before, an assignment could stop applying without notice and couldn't be reset.
+- Ungrouping keeps each assignment with its recordings. The exports are set aside as *not attributed
+  to an aircraft* until you attach them in Settings → Aircraft; meanwhile recordings that relied on
+  them are *unknown*.
+- One export recorded with two times, and one recording assigned to two configurations, are listed
+  under *To settle*. Nothing there counts for a recording until you decide.
+- A grouping of tail numbers stays listed on Flights and Trends with *ungroup*. Before, grouping the
+  only two tail numbers of a workspace couldn't be undone.
+- An assignment you confirm while Google Drive is syncing is kept. Before, the sync could replace or
+  delete it without a conflict.
+- *Reset* works for every assignment, whether or not its recordings are still here.
+- **A damaged configuration file** no longer stops Sync, Fleet, Trends, Journal, imports or exports.
+  Every SkyView fuel-pressure result shows as unverified at once, on every page and in Claude Desktop,
+  until you restore the file or *Set aside and start again…*. The file is never overwritten or
+  deleted. A file from a newer version is left alone.
+- Importing an export a second time says so, instead of *Configuration saved*. Each input error has
+  its own message.
+
+### Under the surface
+
+- Workspace documents are replaced whole, so another window never reads half a file. The page, Claude
+  Desktop and the command line take turns changing the configuration.
+
+### Using it beside an earlier 1.3.x
+
+Both may open one workspace. An earlier version can't use evidence that isn't settled to qualify a
+recording from a file this build wrote. But it doesn't know the new rules:
+
+- **If you use Journal notes on configuration assignments, keep to one version.** Opening the Journal
+  in an earlier version drops the note of an assignment made here.
+- It still removes recordings, doesn't split a configuration when an alias is removed, and keeps
+  showing a stored result after the file is damaged. Each is put right when this build next reads the
+  workspace, except a removal.
+
+### Limitations
+
+- Tested with synthetic SkyView and Garmin logs on Linux; not on Windows or macOS, and not with real
+  Garmin logs.
+- In the browser, two tabs changing the configuration at the same moment aren't kept apart, as before.
+
+---
+
 ## 1.3.10 — December 22, 2026
 
 **Lane check: confirmed evidence only, one wording everywhere** (issue #31 on the

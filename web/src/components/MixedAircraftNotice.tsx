@@ -8,15 +8,29 @@ import type { WorkspaceSettings } from "../types/contract";
 // and in the Trends header when admitted flights carry more than one
 // distinct aircraft (after aliases). Never blocks anything — it's
 // informational, with an action to record that two idents are the same
-// aircraft (a G3X ident typo, a re-registration).
+// aircraft (a G3X ident typo, a re-registration). A saved grouping stays
+// visible, with *ungroup*, however few aircraft it leaves (Spec 02 v0.35).
 export function MixedAircraftNotice({ usingFixture }: { usingFixture: boolean }) {
   const [refreshKey, setRefreshKey] = useState(0);
   const summary = useAircraftSummary(usingFixture, refreshKey);
   const [grouping, setGrouping] = useState(false);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [saving, setSaving] = useState(false);
+  // Spec 02 §5.6 (v0.34): what grouping or ungrouping did to the SkyView configuration.
+  const [changed, setChanged] = useState(0);
+  const changedLine = changed > 0 && (
+    <div role="status" style={{ marginTop: 6, color: "var(--text-secondary)" }}>
+      The SkyView configuration of {changed} recording{changed === 1 ? "" : "s"} changed. See Settings → Aircraft.{" "}
+      <button onClick={() => setChanged(0)} style={{ fontSize: 11, border: "none", background: "transparent", color: "var(--text-tertiary)", cursor: "pointer", padding: 0 }}>dismiss</button>
+    </div>
+  );
 
-  if (!summary || summary.idents.length <= 1) return null;
+  const mixed = !!summary && summary.idents.length > 1;
+  if (!summary || (!mixed && summary.aliases.length === 0)) {
+    return changedLine
+      ? <div style={{ background: "var(--panel)", border: "1px solid var(--border)", borderRadius: 8, padding: "4px 14px 10px", marginBottom: 12, fontSize: 12 }}>{changedLine}</div>
+      : null;
+  }
 
   async function saveAliases(nextAliases: string[][]) {
     setSaving(true);
@@ -24,7 +38,7 @@ export function MixedAircraftNotice({ usingFixture }: { usingFixture: boolean })
       const client = getEngineClient();
       const current = usingFixture ? fixtureWorkspaceSettings : await client.getWorkspaceSettings();
       const settings: WorkspaceSettings = { ...current, aircraft_aliases: nextAliases };
-      if (!usingFixture) await client.saveWorkspaceSettings(settings);
+      if (!usingFixture) setChanged((await client.saveWorkspaceSettings(settings)).configuration_changes ?? 0);
       setRefreshKey((k) => k + 1);
     } finally {
       setSaving(false);
@@ -46,12 +60,15 @@ export function MixedAircraftNotice({ usingFixture }: { usingFixture: boolean })
 
   return (
     <div style={{ background: "var(--panel)", border: "1px solid var(--border)", borderRadius: 8, padding: "10px 14px", marginBottom: 12, fontSize: 12 }}>
-      <div style={{ color: "var(--text-secondary)" }}>
-        This workspace contains flights from {summary.idents.length} aircraft ({summary.idents.join(", ")}). Comparisons
-        with your usual treat them as one aircraft. For per-aircraft results, use one workspace per aircraft.
-      </div>
+      {mixed && (
+        <div style={{ color: "var(--text-secondary)" }}>
+          This workspace contains flights from {summary.idents.length} aircraft ({summary.idents.join(", ")}). Comparisons
+          with your usual treat them as one aircraft. For per-aircraft results, use one workspace per aircraft.
+        </div>
+      )}
+      {changedLine}
       {summary.aliases.length > 0 && (
-        <div style={{ marginTop: 6, color: "var(--text-tertiary)" }}>
+        <div style={{ marginTop: mixed || changedLine ? 6 : 0, color: "var(--text-tertiary)" }}>
           Grouped as the same aircraft:{" "}
           {summary.aliases.map((group, i) => (
             <span key={i} style={{ marginRight: 10 }}>
@@ -67,7 +84,7 @@ export function MixedAircraftNotice({ usingFixture }: { usingFixture: boolean })
           ))}
         </div>
       )}
-      {!grouping ? (
+      {mixed && (!grouping ? (
         <button
           onClick={() => setGrouping(true)}
           style={{ marginTop: 6, fontSize: 11, border: "1px solid var(--border)", background: "transparent", color: "var(--text-secondary)", borderRadius: 6, padding: "3px 8px", cursor: "pointer" }}
@@ -108,7 +125,7 @@ export function MixedAircraftNotice({ usingFixture }: { usingFixture: boolean })
             </button>
           </div>
         </div>
-      )}
+      ))}
     </div>
   );
 }

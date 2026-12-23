@@ -975,10 +975,12 @@ def test_add_log_folder_and_scan_finds_real_flight(registry_server, tmp_path):
     row = next(r for r in status_list["result"]["rows"] if r["flight_id"] == flight_id)
     assert row["status"] == "missing"
 
+    # Removing is disabled on every host (Spec 19 §4.2): it stays, as missing.
     removed = rpc(registry_server, "remove_missing_flight", {"flight_id": flight_id})
-    assert removed["result"]["removed"] is True
+    assert removed["error"]["code"] == "UNSUPPORTED_IN_HOST"
     status_list = rpc(registry_server, "list_flights_with_status", {})
-    assert all(r["flight_id"] != flight_id for r in status_list["result"]["rows"])
+    row = next(r for r in status_list["result"]["rows"] if r["flight_id"] == flight_id)
+    assert row["status"] == "missing"
 
 
 def test_get_flight_series_works_for_folder_scanned_flight(registry_server, tmp_path):
@@ -1082,76 +1084,6 @@ def test_scan_workspace_reanalyzes_stale_flights_and_rebuilds_fleet(registry_ser
     # not the provenance string this test corrupted to simulate staleness).
     fleet_after = rpc(registry_server, "get_fleet", {})["result"]
     assert fleet_after["flight_ids"] == [flight_id]
-
-
-def test_remove_flight_from_watched_folder_reappears_after_rescan(registry_server, tmp_path):
-    rpc(registry_server, "create_workspace", {"name": "N117ZS", "engine_model": "916iS"})
-
-    import shutil
-    from ..conftest import LOGS_DIR
-    src = LOGS_DIR / "log_20260417_112526_KTOA.csv"
-    if not src.exists():
-        pytest.skip("real flight logs not available in this environment")
-    folder = tmp_path / "logs"
-    folder.mkdir()
-    shutil.copy(src, folder / src.name)
-    rpc(registry_server, "add_log_folder", {"path": str(folder)})
-    scanned = rpc(registry_server, "scan_workspace", {})
-    [flight_id] = scanned["result"]["new_flight_ids"]
-
-    removed = rpc(registry_server, "remove_flight", {"flight_id": flight_id})
-    assert removed["ok"], removed
-    assert removed["result"]["removed"] is True
-    # still sitting in the reachable folder — the rescan remove_flight
-    # triggers finds it again under the same fingerprint
-    assert flight_id in removed["result"]["scan_result"]["new_flight_ids"]
-    status_list = rpc(registry_server, "list_flights_with_status", {})
-    assert any(r["flight_id"] == flight_id for r in status_list["result"]["rows"])
-
-
-def test_remove_flight_uploaded_only_stays_gone(registry_server):
-    rpc(registry_server, "create_workspace", {"name": "N117ZS", "engine_model": "916iS"})
-
-    flight_log = _flying_log_bytes(extra_header=",Oil Temp (deg F)", row_extra_fn=lambda i: ",180")
-    b64 = base64.b64encode(flight_log).decode()
-
-    imported = rpc(registry_server, "import_files", {"files": [{"content_base64": b64, "filename": "log_20260101_120000_TEST.csv"}]})
-    assert imported["ok"], imported
-    flight_id = imported["result"]["results"][0]["flight_id"]
-
-    removed = rpc(registry_server, "remove_flight", {"flight_id": flight_id})
-    assert removed["ok"], removed
-    assert removed["result"]["removed"] is True
-    assert removed["result"]["scan_result"]["new_flight_ids"] == []
-    status_list = rpc(registry_server, "list_flights_with_status", {})
-    assert all(r["flight_id"] != flight_id for r in status_list["result"]["rows"])
-
-
-def test_remove_flights_bulk(registry_server):
-    rpc(registry_server, "create_workspace", {"name": "N117ZS", "engine_model": "916iS"})
-
-    def _upload(n: int) -> str:
-        # Distinct dates (not just RPM values) so the two logs fingerprint
-        # to different flight_ids rather than colliding as "duplicate".
-        log = _flying_log_bytes(date=f"2026-01-0{n}", extra_header=",Oil Temp (deg F)", row_extra_fn=lambda i: ",180")
-        b64 = base64.b64encode(log).decode()
-        imp = rpc(registry_server, "import_files", {"files": [{"content_base64": b64, "filename": f"log_2026010{n}_120000_TEST.csv"}]})
-        assert imp["ok"], imp
-        assert imp["result"]["results"][0]["classification"] == "new", imp
-        return imp["result"]["results"][0]["flight_id"]
-
-    id_a = _upload(1)
-    id_b = _upload(2)
-
-    removed = rpc(registry_server, "remove_flights", {"flight_ids": [id_a, id_b]})
-    assert removed["ok"], removed
-    assert set(removed["result"]["removed_flight_ids"]) == {id_a, id_b}
-    assert removed["result"]["scan_result"]["new_flight_ids"] == []
-
-    status_list = rpc(registry_server, "list_flights_with_status", {})
-    remaining_ids = {r["flight_id"] for r in status_list["result"]["rows"]}
-    assert id_a not in remaining_ids
-    assert id_b not in remaining_ids
 
 
 def test_get_save_reset_workspace_rules(registry_server):
@@ -2278,8 +2210,8 @@ def test_get_capabilities(server):
     d = rpc(server, "get_capabilities", {})
     assert d["ok"], d
     caps = d["result"]
-    from slingology_eis import __version__
-    assert caps["host"] == "server" and caps["engine_version"] == __version__ and caps["host_version"] == __version__
+    from slingology_eis import __build__, __version__
+    assert caps["host"] == "server" and caps["engine_version"] == __version__ and caps["host_version"] == __build__
     # Spec 14 v0.27: `slingology-eis serve` says it is the local server.
     assert caps["runtime"] == "local_server"
     assert caps["features"] == {"engine_status_bit": True, "data_location": True, "add_folder_by_path": True, "choose_folder": False,
@@ -2290,7 +2222,9 @@ def test_get_capabilities(server):
                                 # Spec 16 S6: a server host under Pyodide has no worker processes.
                                 "bench": not isinstance(server, NodeHost),
                                 # Spec 17: Drive sync needs the server's own network access.
-                                "drive_sync": not isinstance(server, NodeHost), "drive_browser_sign_in": False}
+                                "drive_sync": not isinstance(server, NodeHost), "drive_browser_sign_in": False,
+                                # Spec 19 §4.2: on no host.
+                                "remove_recordings": False, "remove_recordings_reason": ws.REMOVAL_UNAVAILABLE}
 
 
 def test_dispatcher_errors_have_distinct_codes(registry_server):

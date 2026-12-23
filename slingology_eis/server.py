@@ -322,11 +322,12 @@ def build_server(logs_dir: Optional[str], workspace_dir: Optional[str], port: in
 
 def run_server(logs_dir: Optional[str], workspace_dir: Optional[str], port: int, quiet: bool,
                launched_by: str = "local_server") -> None:
+    from . import __build__, __version__
     httpd = build_server(logs_dir, workspace_dir, port, quiet, launched_by)
     if not quiet:
         print(f"SlingologyEIS local server: http://127.0.0.1:{httpd.server_port}/  "
               f"(workspace: {httpd.slingology_workspace_dir})", file=sys.stderr)  # type: ignore[attr-defined]
-        print("POST /rpc for the API. Ctrl-C to stop.", file=sys.stderr)
+        print(f"Engine {__version__}, build {__build__}. POST /rpc for the API. Ctrl-C to stop.", file=sys.stderr)
         if httpd.slingology_data_location_missing:  # type: ignore[attr-defined]
             print(f"Data location {httpd.slingology_data_location_missing} can't be reached; "  # type: ignore[attr-defined]
                   "the app will ask you to reconnect it or choose another.", file=sys.stderr)
