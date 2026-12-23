@@ -1,7 +1,7 @@
 # Spec 19 — Aircraft Configuration and Sensor Resolution
 
 **Project:** SlingologyEIS web platform
-**Status:** v0.10 — recording removal is discontinued. v0.9 — configuration integrity, engine 1.3.10, build `1.3.10-config2`. Issue #32. v0.8: engine 1.3.8, issue #7.
+**Status:** v0.10, implemented: engine 1.3.10, build `1.3.10-config2` (issue #32). v0.10 — recording removal is discontinued. v0.9 — configuration integrity. v0.8 — first implemented, engine 1.3.8 (issue #7).
 **Builds on:** Spec 01 (§6.4 channel registry, §6.5 log sources, §8.2 missingness), Spec 02 (§6
 workspace documents, §7 export), Spec 14 (§5 Settings, §6 Journal).
 **Evidence:** read-only inventory of one SkyView installation's exports (EIS-Engineering
@@ -478,8 +478,8 @@ Cases 13–19 are v0.9 (issue #32); the rows behind them are EIS-Engineering
     re-keyed here; (L5) it still removes recordings.
 
 **Sequencing (§5).** Applicability needs the Dynon recording-time and recording-identity fixes
-(§5 prerequisites). Until they land, every recording in a workspace with a configuration is
-*unknown*; §5 is implemented after them.
+(§5 prerequisites). They came with engine 1.3.7, and §5 with 1.3.8. A recording analysed before
+them is *unknown* until it is re-analysed.
 
 ### 8.1 Implementation notes for 1.3.8
 
