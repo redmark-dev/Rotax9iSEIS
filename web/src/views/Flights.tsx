@@ -276,6 +276,8 @@ export function Flights() {
   // folder row says when the page can't supply it.
   const caps = useCapabilities();
   const byPath = caps ? caps.features.add_folder_by_path : true;
+  // Spec 03 (v0.59): removing recordings, and selecting them for it, only where the host offers it.
+  const canRemove = caps?.features.remove_recordings === true;
   const pageFolders = caps?.features.choose_folder ? (client as unknown as FolderPicking) : null;
   const dirInputRef = useRef<HTMLInputElement>(null);
   const [reconnecting, setReconnecting] = useState<string | null>(null);
@@ -1332,7 +1334,7 @@ export function Flights() {
           )}
         </div>
 
-        {selectedIds.size > 0 && (
+        {canRemove && selectedIds.size > 0 && (
           <div style={{ display: "flex", alignItems: "center", gap: 10, padding: "8px 14px", borderRadius: 8, background: "var(--panel)", border: "1px solid var(--border)", fontSize: 12 }}>
             <span>{selectedIds.size} selected</span>
             {bulkConfirming ? (
@@ -1416,7 +1418,7 @@ export function Flights() {
                 <thead>
                   <tr style={{ borderBottom: "1px solid var(--border)" }}>
                     <th>
-                      <input
+                      {canRemove && <input
                         type="checkbox"
                         checked={groupIds(groupRows).length > 0 && groupIds(groupRows).every((id) => selectedIds.has(id))}
                         ref={(el) => {
@@ -1425,7 +1427,7 @@ export function Flights() {
                         }}
                         onChange={() => toggleSelectAll(groupRows)}
                         title="select all in this group"
-                      />
+                      />}
                     </th>
                     <th style={{ color: "var(--text-tertiary)", fontWeight: 500 }}>Date / route</th>
                     <th style={{ color: "var(--text-tertiary)", fontWeight: 500 }}>Duration, engine hours</th>
@@ -1444,7 +1446,7 @@ export function Flights() {
                     return (
                     <tr key={fid} style={{ borderBottom: "1px solid var(--border-subtle)" }}>
                       <td onClick={(e) => e.stopPropagation()}>
-                        <input type="checkbox" checked={selectedIds.has(fid)} onChange={() => toggleSelected(fid)} />
+                        {canRemove && <input type="checkbox" checked={selectedIds.has(fid)} onChange={() => toggleSelected(fid)} />}
                       </td>
                       <td className="mono" onClick={() => navigate(`/flights/${fid}`)} style={{ cursor: "pointer" }} data-testid="flight-route-cell">
                         {row.date}{localStart(row) && <span style={{ color: "var(--text-tertiary)" }}> {localStart(row)}</span>} &middot; {routeText(row)}
@@ -1504,6 +1506,12 @@ export function Flights() {
                           {row.status === "missing" || row.status === "folder_unreachable" ? "⚠ " : ""}
                           {STATUS_LABEL[row.status]}
                         </span>
+                        {row.removed_elsewhere && (
+                          // Spec 17 §9 (v0.9): nothing deletes it here; it isn't sent back to Drive.
+                          <div data-testid="removed-elsewhere" style={{ fontSize: 11, color: "var(--text-secondary)", marginTop: 2 }}>
+                            Removed on another computer, still here
+                          </div>
+                        )}
                         {row.status === "ground_session" && (row.engine_run_min != null || row.engine_data === false) && (
                           // #8: whether the engine ran — a ground run, seen stopped, or no RPM at all.
                           <div data-testid="ground-engine" style={{ fontSize: 11, color: "var(--text-secondary)", marginTop: 2 }}>
@@ -1527,7 +1535,7 @@ export function Flights() {
                         )}
                       </td>
                       <td onClick={(e) => e.stopPropagation()}>
-                        {removingId === fid ? (
+                        {!canRemove ? null : removingId === fid ? (
                           <span style={{ display: "flex", gap: 4, alignItems: "center" }}>
                             <span style={{ fontSize: 11, color: "var(--text-secondary)" }}>Remove?</span>
                             <button
@@ -1561,6 +1569,11 @@ export function Flights() {
           ))}
           {filtered.length === 0 && (
             <div style={{ padding: 24, textAlign: "center", color: "var(--text-tertiary)", fontSize: 13 }}>No flights match this filter.</div>
+          )}
+          {caps?.features.remove_recordings === false && filtered.length > 0 && (
+            <div data-testid="removal-unavailable" style={{ padding: "10px 10px 6px", color: "var(--text-tertiary)", fontSize: 11 }}>
+              Removing recordings isn't available in this version. To leave one out of comparisons, click its mark under In reference.
+            </div>
           )}
         </div>
         )}

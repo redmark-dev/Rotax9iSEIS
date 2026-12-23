@@ -19,6 +19,7 @@ from pathlib import Path
 
 import pytest
 
+from slingology_eis import __build__, __version__
 from slingology_eis.investigations import extension as E
 from slingology_eis.investigations import mcp_server as M
 from slingology_eis.investigations import mcp_tools as T
@@ -111,7 +112,7 @@ def test_one_process_mcp_and_pages(ws):
     assert lines[1]["result"]["structuredContent"]["workspace_id"] == ws_id
     assert json.loads(page)["result"]["host"] == "server"
     log = (home / "cache" / "mcp.log").read_text()
-    assert "slingology-eis mcp" in log and f"pages on 127.0.0.1:{port}" in log and str(home) in log
+    assert f"slingology-eis mcp {__version__} (build {__build__})" in log and f"pages on 127.0.0.1:{port}" in log and str(home) in log
 
 
 def test_request_log(ws):

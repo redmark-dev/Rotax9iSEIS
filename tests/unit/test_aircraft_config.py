@@ -163,7 +163,7 @@ def test_config_roundtrip(registry_server):
     assert not change("remove", config_id=key)["configurations"]
 
 
-def test_history_export_rollback_and_removal(tmp_path, monkeypatch):
+def test_history_export_and_failed_writes(tmp_path, monkeypatch):
     from slingology_eis import workspace as ws, workspace_export as wx
     reg = tmp_path / "registry.json"
     root = tmp_path / "workspaces"
@@ -187,17 +187,29 @@ def test_history_export_rollback_and_removal(tmp_path, monkeypatch):
     assert len(group["configurations"]) == 2 and len(group["observations"]) == 4
     assert group["recordings"][0]["pressure"]["assessment"]["applicability"] == "unknown"
     key = group["configurations"][0]["config_id"]
-    before = ac.read(d)
-    original = ws.save_flight_analysis
-    def fail(*args):
-        original(*args)
-        raise OSError("test failure")
+    stored = (d / ac.DOCUMENT).read_bytes()
+    # The document can't be written: nothing changes.
+    replace = ws.replace_bytes
+
+    def fail(path, data, what=ac.DOCUMENT):
+        if path.name == what:
+            raise OSError("test failure")
+        replace(path, data)
     with monkeypatch.context() as m:
-        m.setattr(ws, "save_flight_analysis", fail)
+        m.setattr(ws, "replace_bytes", fail)
         with pytest.raises(OSError):
             change("assign", config_id=key, flight_ids=[fid])
-    assert ac.read(d) == before
+    assert (d / ac.DOCUMENT).read_bytes() == stored
     assert ws.load_flight_analysis(d, fid).header["skyview_pressure"]["assessment"]["applicability"] == "unknown"
+    # The document is written and a stored assessment isn't: the change is
+    # made, and every reader shows it.
+    analysis = d / "flights" / fid / "analysis.json"
+    before = analysis.read_bytes()
+    with monkeypatch.context() as m:
+        m.setattr(ws, "replace_bytes", lambda path, data: fail(path, data, "analysis.json"))
+        change("assign", config_id=key, flight_ids=[fid])
+    assert analysis.read_bytes() == before
+    assert ws.load_flight_analysis(d, fid).header["skyview_pressure"]["assessment"]["applicability"] == "confirmed"
     change("assign", config_id=key, flight_ids=[fid])
     ws.save_annotation(d, fid, {"kind": "flight"}, "keep")
     ws.exclude_flight(d, fid, "keep")
@@ -209,9 +221,7 @@ def test_history_export_rollback_and_removal(tmp_path, monkeypatch):
     out.mkdir()
     exported = wx.export_workspace(d, out)
     other = root / wx.import_workspace(reg, root, wx.read_export(exported.path)).id
-    assert ac.read(other) == ac.read(d)
-    assert ws.remove_flight(d, fid)
-    assert not ac.read(d)["groups"][0]["assignments"]
+    assert ac.config_state(other).doc == ac.config_state(d).doc
 
 
 def test_pressure_state_only_on_fuel_events():
@@ -255,9 +265,9 @@ def test_configuration_change_repairs_missing_warning(tmp_path):
     saved["quality"] = [q for q in saved["quality"] if q["code"] != ac.PLAIN]
     path.write_text(json.dumps(saved))
     ac.settings(tmp_path, params)
-    repaired = ws.load_flight_analysis(tmp_path, fa.flight_id)
-    assert repaired.header == saved["header"]
-    assert sum(q["code"] == ac.PLAIN for q in repaired.quality) == 1
+    repaired = json.loads(path.read_text())
+    assert repaired["header"] == saved["header"]
+    assert sum(q["code"] == ac.PLAIN for q in repaired["quality"]) == 1
 
 
 def test_empty_configuration_skips_flight_reads(tmp_path, monkeypatch):

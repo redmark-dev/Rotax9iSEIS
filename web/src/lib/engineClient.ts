@@ -121,7 +121,11 @@ export interface SeriesResult {
 /** Seconds into the flight: a stretch of it (Spec 07 §11.3). */
 export type SeriesWindowRange = { start_s: number; end_s: number };
 
-export type ConfigView = { groups: import("../types/contract").ConfigGroup[] };
+export type ConfigView = {
+  groups: import("../types/contract").ConfigGroup[];
+  held?: import("../types/contract").HeldConfiguration;
+  outcome?: import("../types/contract").ConfigOutcome;
+};
 
 export interface EngineClient {
   aircraftConfig(params?: Record<string, unknown>, files?: UploadFile[]): Promise<ConfigView>;
@@ -132,7 +136,8 @@ export interface EngineClient {
   exportWorkspace(options: { include_logs: boolean; anonymise: boolean }): Promise<WorkspaceExportResult>;
   // Spec 02 v0.12: where the tail number / system ID appears in the
   // sender's own text, which anonymising leaves as written.
-  previewWorkspaceExport(): Promise<{ identity_mentions: { where: string; value: string }[] }>;
+  previewWorkspaceExport(): Promise<{ identity_mentions: { where: string; value: string }[];
+    damaged_documents?: Record<string, { reason: string; carried?: boolean }> }>;
   downloadUrl(path: string): string;
   // Spec 02 v0.14: a chosen file (an export zip can be hundreds of MB) sent
   // to the local server as is.
@@ -244,7 +249,8 @@ export interface EngineClient {
   getAppSettings(): Promise<AppSettings>;
   saveAppSettings(settings: AppSettings): Promise<AppSettings>;
   getWorkspaceSettings(): Promise<WorkspaceSettings>;
-  saveWorkspaceSettings(settings: WorkspaceSettings): Promise<WorkspaceSettings>;
+  /** `configuration_changes`: after an alias change, how many recordings' SkyView configuration changed. */
+  saveWorkspaceSettings(settings: WorkspaceSettings): Promise<WorkspaceSettings & { configuration_changes?: number }>;
 
   // Spec 01 §8.8 / Spec 03 §5.2 — fetched once per engine profile and
   // rule set and cached by the caller, not per flight.
@@ -278,7 +284,8 @@ export interface EngineClient {
 
   // Spec 12 R3.3 (Session A) — Trends panel layout, built by the engine
   // from the topic register, not a frontend metric list (D3).
-  getTrendsPanels(): Promise<{ panels: TrendsPanel[]; pressure_counts?: Record<string, number> }>;
+  getTrendsPanels(): Promise<{ panels: TrendsPanel[]; pressure_counts?: Record<string, number>;
+    aircraft_config_status?: import("../types/contract").AircraftConfigStatus }>;
 
   // Spec 16 §5 — notebooks (Spec 06 v1.0 retired hand studies and their operations).
   loadStudy(studyId: string): Promise<NotebookStudyView>;
@@ -404,7 +411,8 @@ export class LocalServerClient implements EngineClient {
   }
 
   previewWorkspaceExport() {
-    return this.rpc<{ identity_mentions: { where: string; value: string }[] }>("preview_workspace_export", {});
+    return this.rpc<{ identity_mentions: { where: string; value: string }[];
+      damaged_documents?: Record<string, { reason: string; carried?: boolean }> }>("preview_workspace_export", {});
   }
 
   downloadUrl(path: string) {
@@ -751,7 +759,7 @@ export class LocalServerClient implements EngineClient {
   }
 
   saveWorkspaceSettings(settings: WorkspaceSettings) {
-    return this.rpc<WorkspaceSettings>("save_workspace_settings", { settings });
+    return this.rpc<WorkspaceSettings & { configuration_changes?: number }>("save_workspace_settings", { settings });
   }
 
   getTopicHelp(topicIds?: string[]) {
@@ -817,7 +825,8 @@ export class LocalServerClient implements EngineClient {
   }
 
   getTrendsPanels() {
-    return this.rpc<{ panels: TrendsPanel[]; pressure_counts?: Record<string, number> }>("get_trends_panels", {});
+    return this.rpc<{ panels: TrendsPanel[]; pressure_counts?: Record<string, number>;
+      aircraft_config_status?: import("../types/contract").AircraftConfigStatus }>("get_trends_panels", {});
   }
 
   // Spec 16 §5 — notebooks.

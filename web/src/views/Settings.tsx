@@ -116,6 +116,17 @@ export function Settings() {
 
   // Spec 02 v0.12: anonymising doesn't rewrite your own words, so say where
   // the tail number or system ID appears in them before exporting.
+  // Spec 02 §7 (v0.34): a damaged SkyView configuration goes in a full export
+  // as it is, so say so before exporting.
+  const [damagedDocs, setDamagedDocs] = useState<Record<string, { carried?: boolean }>>({});
+  useEffect(() => {
+    let live = true;
+    if (tab === "app") {
+      Promise.resolve().then(() => client.previewWorkspaceExport())
+        .then((p) => { if (live) setDamagedDocs(p.damaged_documents ?? {}); }, () => {});
+    }
+    return () => { live = false; };
+  }, [tab]);
   async function chooseAnonymise(on: boolean) {
     setExportAnonymise(on);
     if (!on) {
@@ -419,14 +430,15 @@ export function Settings() {
             Journal entry →
           </a>
         )}
-        <button
+        {/* A configuration file that can't be read is not a setting to reset. */}
+        {refId !== "aircraft_config" && <button
           type="button"
           onClick={() => resetSetting(refId)}
           disabled={savingReference}
           style={{ background: "none", border: "none", padding: 0, color: "var(--text-tertiary)", cursor: "pointer", fontSize: 11 }}
         >
           Reset to shipped
-        </button>
+        </button>}
       </div>
     );
   }
@@ -981,6 +993,13 @@ export function Settings() {
                       {describeBuild()}
                     </span>
                   </div>
+                  {caps?.host_version && (
+                    // Spec 01 §7 (v0.46): the engine build answering, where the engine version alone can't tell two builds apart.
+                    <div style={ROW_STYLE} data-testid="app-engine-build">
+                      <span style={{ color: "var(--text-secondary)" }}>Engine build</span>
+                      <span className="mono" style={{ color: "var(--text-primary)" }}>{caps.host_version}</span>
+                    </div>
+                  )}
                   <div style={{ ...ROW_STYLE, marginBottom: 0 }}>
                     <a href={FEEDBACK_URL} target="_blank" rel="noopener noreferrer" data-testid="feedback-link"
                       title="Opens the feedback site in a new tab — include the build above in a bug report"
@@ -1016,6 +1035,13 @@ export function Settings() {
                   <div data-testid="identity-mentions" role="alert" style={{ fontSize: 11, color: "var(--severity-warning)", marginBottom: 10 }}>
                     Your own text still names the aircraft — anonymising leaves it as written:{" "}
                     {identityMentions.map((m) => `${m.where} (${m.value})`).join(", ")}. Change it first, or export as it is.
+                  </div>
+                )}
+                {!exportAnonymise && damagedDocs["aircraft_config.json"] && (
+                  <div data-testid="damaged-export" role="alert" style={{ fontSize: 11, color: "var(--severity-warning)", marginBottom: 10 }}>
+                    {damagedDocs["aircraft_config.json"].carried === false
+                      ? "This workspace's SkyView configuration file can't be opened, so it won't be included."
+                      : "This workspace's SkyView configuration file is damaged. It will be included exactly as it is, so check it doesn't contain anything you don't want to share, or use an anonymised export."}
                   </div>
                 )}
                 <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>

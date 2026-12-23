@@ -505,10 +505,7 @@ def _write_workspace(
     for n, fa in enumerate(fas):
         d = flights_dir / fa.flight_id
         d.mkdir(parents=True, exist_ok=True)
-        (d / "analysis.json").write_text(_json_serialize.dumps(fa.to_dict(), indent=2))
-        if getattr(fa, "ident", None):        # Spec 16 §4.4: the facts computed with the analysis
-            from . import flight_ident as _fi
-            _fi.save(workspace_dir, fa, fa.ident)
+        _workspace.save_flight_analysis(workspace_dir, fa)
         if sources is not None:
             src = sources[n][0]
             dest = d / src.name
@@ -1181,9 +1178,11 @@ def cmd_drive(args) -> int:
         res = r["sync"]
         pull, push = res["pull"], res["push"]
         updated = len(pull.get("flights_updated") or [])
-        print(f"Pulled {len(pull['pulled'])} document(s), {len(pull['flights_added'])} flight(s) added, "
-              + (f"{updated} updated, " if updated else "")
-              + f"{len(pull['flights_removed'])} removed; pushed {len(push['pushed'])} document(s), "
+        kept = len(pull.get("flights_removal_deferred") or [])
+        print(f"Pulled {len(pull['pulled'])} document(s), {len(pull['flights_added'])} flight(s) added"
+              + (f", {updated} updated" if updated else "")
+              + (f", {kept} removed on another computer and kept here" if kept else "")
+              + f"; pushed {len(push['pushed'])} document(s), "
               f"{push['logs_uploaded']} log(s) uploaded.")
         if push["logs_pending"]:
             print(f"  {len(push['logs_pending'])} log(s) couldn't be read now and will go on the next sync.")

@@ -144,8 +144,13 @@ export interface PressureEvidence {
   inference: string;
   requires_manifold: boolean;
   has_readings: boolean;
-  assessment?: { applicability: string; config_id: string | null; state: string; slot?: string; differential?: number; map_present: boolean };
+  assessment?: { applicability: string; config_id: string | null; state: string; slot?: string; differential?: number; map_present: boolean;
+    /** Spec 19 §4.1 (v0.9): set while the configuration file can't be used. */
+    reason?: "config_damaged" | "config_unsupported"; basis?: string };
+  /** How this reader came by the assessment; computed on read. */
+  assessment_source?: "stored" | "recomputed" | "config_damaged" | "config_unsupported";
 }
+export interface ConfigObservation { observation_id: string; config_id: string; exported_at?: string; imported_at: string }
 export interface ConfigGroup {
   aircraft_idents: string[];
   configurations: {
@@ -153,10 +158,21 @@ export interface ConfigGroup {
     assignments: { block: string; slot: string; sensor_id?: string; sensor_digest?: string;
       sensor?: { names: string[]; function: string; differential: number } }[];
   }[];
-  observations: { observation_id: string; config_id: string; exported_at?: string; imported_at: string }[];
-  assignments: { config_id: string; flight_ids: string[] }[];
+  observations: ConfigObservation[];
+  assignments: { assignment_id?: string; created_at?: string | null; config_id: string; flight_ids: string[] }[];
   recordings: { flight_id: string; date: string; recorded: boolean; pressure?: PressureEvidence }[];
 }
+/** Spec 19 §4 (v0.9): evidence that isn't settled. It qualifies nothing until the pilot acts on it. */
+export interface HeldConfiguration {
+  detached: { detached_id: string; detached_from: string[]; configurations: ConfigGroup["configurations"]; observations: ConfigObservation[] }[];
+  time_disputes: { observation_id: string; config_id: string; group: string[]; definition: ConfigGroup["configurations"][number]; candidates: ConfigObservation[] }[];
+}
+export interface ConfigOutcome {
+  result: "added" | "already_present" | "updated" | "unchanged" | "set_aside";
+  exported_at_ignored?: boolean;
+  filename?: string;
+}
+export interface AircraftConfigStatus { state: "damaged" | "unsupported"; reason: string }
 
 export interface LaneInterval {
   lane_off: "A" | "B";
@@ -758,6 +774,7 @@ export interface CylinderBalance {
 
 export interface FleetAnalysis {
   pressure_counts?: Record<string, number>;
+  aircraft_config_status?: AircraftConfigStatus;
   fleet_key: string;
   flight_ids: string[];
   excluded: { flight_id: string; reason: string }[];
@@ -1103,6 +1120,7 @@ export interface FlightTableRow {
   // Spec 03 v0.23 §5.1: a flight's other imports' formats ("also: AXIS card").
   also_source_formats?: LogSourceFormat[];
   different_tail_number?: string;
+  removed_elsewhere?: boolean; // Spec 17 §9 (v0.9) — removed on another computer, still here
   filename: string;
   log_folder: string;
   // Spec 16 §4.4 / Spec 03 §5.1 (Session F): the flight's identification
@@ -1282,6 +1300,8 @@ export interface HostCapabilities {
     documents?: boolean; // Spec 16 D11 — reads the aircraft's documents folders (server host only)
     drive_sync?: boolean; // Spec 17 — sync with the pilot's Google Drive
     drive_browser_sign_in?: boolean; // Spec 17 Session D — the page signs in to Google itself (browser host)
+    remove_recordings?: boolean; // Spec 19 §4.2 — false on every host in this build
+    remove_recordings_reason?: string;
   };
 }
 

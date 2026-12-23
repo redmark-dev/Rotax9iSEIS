@@ -33,9 +33,11 @@ already-known imports, not by comparing paths.
 from __future__ import annotations
 
 import json
+import os
 import re
 import shutil
 import threading
+import time
 import uuid
 import warnings
 from dataclasses import dataclass, field
@@ -143,9 +145,37 @@ def _new_id(prefix: str) -> str:
     return f"{prefix}_{uuid.uuid4().hex[:12]}"
 
 
-def _write_json(path: Path, obj: dict) -> None:
+def replace_bytes(path: Path, data: bytes) -> None:
+    """Write `path` by replacing it (Spec 02 §5.8, v0.34): a reader, in this
+    process or another, sees the old file or the new one, never part of one;
+    a write that fails leaves the old one."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(_json_serialize.dumps(obj, indent=2))
+    tmp = path.with_name(f".{path.name}.{uuid.uuid4().hex}{TEMPORARY}")
+    try:
+        tmp.write_bytes(data)
+        for attempt in range(20):
+            try:
+                os.replace(tmp, path)
+                break
+            except PermissionError:
+                # Windows refuses to replace a file while another thread reads it.
+                if os.name != "nt" or attempt == 19:
+                    raise
+                time.sleep(0.02)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+TEMPORARY = ".tmp"
+
+
+def is_temporary(name: str) -> bool:
+    """A document on its way in (replace_bytes), or one a killed process left."""
+    return name.startswith(".") and name.endswith(TEMPORARY)
+
+
+def _write_json(path: Path, obj: dict) -> None:
+    replace_bytes(path, _json_serialize.dumps(obj, indent=2).encode())
 
 
 # ── Path resolution (Spec 02 §5.8) ───────────────────────────────────────────
@@ -741,11 +771,78 @@ def save_sources(ws_dir: Path, sources: FlightSources) -> None:
     _write_json(ws_dir / "flights" / sources.flight_id / "sources.json", sources.to_dict())
 
 
-def load_flight_analysis(ws_dir: Path, flight_id: str) -> Optional[FlightAnalysis]:
-    f = ws_dir / "flights" / flight_id / "analysis.json"
-    if not f.exists():
+def _stored_analysis(ws_dir: Path, flight_id: str) -> Optional[bytes]:
+    try:
+        return (ws_dir / "flights" / flight_id / "analysis.json").read_bytes()
+    except (FileNotFoundError, NotADirectoryError):
         return None
-    return FlightAnalysis(**json.loads(f.read_text()))
+
+
+def _decode(ws_dir: Path, data: bytes) -> tuple[FlightAnalysis, bool]:
+    fa = FlightAnalysis(**json.loads(data))
+    if "skyview_pressure" not in fa.header:
+        return fa, False
+    from . import aircraft_config
+    return fa, aircraft_config.apply_effective(fa, aircraft_config.config_state(ws_dir))
+
+
+def decode_flight_analysis(ws_dir: Path, data: bytes) -> FlightAnalysis:
+    """The only code that turns a stored analysis.json into a FlightAnalysis
+    (Spec 19 §4.1): a SkyView recording's fuel-pressure assessment is
+    replaced by what the workspace's current configuration gives, so no
+    reader can show an out-of-date one. The file isn't changed."""
+    return _decode(ws_dir, data)[0]
+
+
+def load_flight_analysis(ws_dir: Path, flight_id: str) -> Optional[FlightAnalysis]:
+    data = _stored_analysis(ws_dir, flight_id)
+    return None if data is None else decode_flight_analysis(ws_dir, data)
+
+
+_RECORDED_IDENTS: dict = {}
+
+
+def recorded_ident(ws_dir: Path, flight_id: str) -> Optional[str]:
+    """The tail number a recording carries ("" when it carries none), or None
+    when it isn't in the workspace. Read once per stored file."""
+    if Path(flight_id).name != flight_id or flight_id in ("", ".", ".."):
+        return None
+    f = ws_dir / "flights" / flight_id / "analysis.json"
+    try:
+        st = f.stat()
+    except OSError:
+        return None
+    key = (st.st_ino, st.st_mtime_ns, st.st_size)
+    hit = _RECORDED_IDENTS.get(str(f))
+    if hit is None or hit[0] != key:
+        try:
+            aircraft = (json.loads(_stored_analysis(ws_dir, flight_id) or b"").get("header") or {}).get("aircraft") or {}
+        except ValueError:                     # gone, or half written by an older engine: not readable now
+            return None
+        hit = _RECORDED_IDENTS[str(f)] = (key, aircraft.get("ident") or "")
+    return hit[1]
+
+
+def refresh_assessments(ws_dir: Path, quietly: bool = False) -> int:
+    """Bring the stored assessments up to date with the configuration: every
+    SkyView analysis whose stored one differs from the effective one is
+    rewritten (Spec 19 §4.1). A cache write: it can stop anywhere and be
+    repeated, and changes nothing a reader sees. How many were rewritten."""
+    n = 0
+    for fid in list_flight_ids(ws_dir):
+        data = _stored_analysis(ws_dir, fid)
+        if data is None or b'"skyview_pressure"' not in data:
+            continue
+        fa, stale = _decode(ws_dir, data)
+        try:
+            # Not over an analysis saved meanwhile: that one is newer.
+            if stale and _stored_analysis(ws_dir, fid) == data:
+                save_flight_analysis(ws_dir, fa)
+                n += 1
+        except OSError:
+            if not quietly:
+                raise
+    return n
 
 
 # The engine's own documents in flights/<id>/; anything else there is an
@@ -754,13 +851,15 @@ FLIGHT_DOCUMENTS = ("analysis.json", "sources.json", "ident.json")
 
 
 def save_flight_analysis(ws_dir: Path, fa: FlightAnalysis) -> None:
-    if "skyview_pressure" in fa.header:
+    ref = fa.header.get("skyview_pressure")
+    if ref is not None:
         from . import aircraft_config
-        with aircraft_config.LOCK:
-            aircraft_config.evaluate(fa, aircraft_config.read(ws_dir))
-            _write_json(ws_dir / "flights" / fa.flight_id / "analysis.json", fa.to_dict())
-    else:
-        _write_json(ws_dir / "flights" / fa.flight_id / "analysis.json", fa.to_dict())
+        try:
+            aircraft_config.apply_effective(fa, aircraft_config.config_state(ws_dir))
+        except aircraft_config.ConfigBusy:
+            ref.pop("assessment", None)        # stored without one: every reader computes it
+        ref.pop("assessment_source", None)     # says how a reader came by it; never stored
+    _write_json(ws_dir / "flights" / fa.flight_id / "analysis.json", fa.to_dict())
     # Spec 16 §4.4: identification computed with the analysis (no second read).
     ident = getattr(fa, "ident", None)
     if ident:
@@ -789,7 +888,7 @@ def promote_recording(ws_dir, src, imp, fa):
             if data is None:
                 path.unlink(missing_ok=True)
             elif not path.exists() or path.read_bytes() != data:
-                path.write_bytes(data)
+                replace_bytes(path, data)
         raise
     return updated
 
@@ -896,70 +995,19 @@ def load_all_flight_analyses(ws_dir: Path) -> list[FlightAnalysis]:
     return out
 
 
-def remove_missing_flight(ws_dir: Path, flight_id: str) -> bool:
-    """
-    The pilot's explicit "Remove missing flights" action (§5.5) — the
-    only way a Missing flight ever leaves the workspace. Refuses to
-    remove a flight that isn't currently flagged missing, since this
-    isn't a general delete operation.
-    """
-    sources = load_sources(ws_dir, flight_id)
-    if sources is None or not sources.missing:
-        return False
-    from .aircraft_config import forget
-    forget(ws_dir, {flight_id})
-    shutil.rmtree(ws_dir / "flights" / flight_id)
-    return True
+# Removing recordings is disabled on every host (Spec 19 §4.2, v0.9): there is
+# no function here that deletes a filed recording. The host refuses the
+# operations before anything is read (host._check), and the paths that used
+# to remove a recording as part of something else keep it (drive/sync.py) or
+# refuse (reclassify_flights).
+REMOVAL_UNAVAILABLE = ("Removing recordings isn't available in this version. Nothing was changed. You can exclude a "
+                       "recording from comparisons instead.")
 
 
-def remove_flight(ws_dir: Path, flight_id: str) -> bool:
-    """
-    General "take this flight out of the workspace" — unlike
-    remove_missing_flight, works regardless of current status. Also drops
-    any FleetSelection.excluded entry for it so a stale exclusion doesn't
-    linger pointing at nothing. Deliberately does NOT touch the source log
-    file itself: if it's still sitting in a reachable log_folders entry,
-    the rescan the caller runs right after (server.py's op_remove_flight)
-    will find it again under the same fingerprint-derived flight_id and
-    bring it right back — that's a feature, not a bug, since it means
-    "remove" only sticks for flights whose source is actually gone from
-    every watched folder (or was never in one, e.g. uploaded).
-    """
-    d = ws_dir / "flights" / flight_id
-    if not d.is_dir():
-        return False
-    from .aircraft_config import forget
-    forget(ws_dir, {flight_id})
-    shutil.rmtree(d)
-    selection = load_selection(ws_dir)
-    before = len(selection.excluded)
-    selection.excluded = [e for e in selection.excluded if e["flight_id"] != flight_id]
-    if len(selection.excluded) != before:
-        save_selection(ws_dir, selection)
-    return True
-
-
-def remove_flights(ws_dir: Path, flight_ids: list[str]) -> list[str]:
-    """Bulk form of remove_flight — one FleetSelection load/save instead
-    of one per flight, since a multi-select removal is exactly the kind
-    of batch where that difference is visible."""
-    ids = set(flight_ids)
-    removed = []
-    for fid in ids:
-        d = ws_dir / "flights" / fid
-        if not d.is_dir():
-            continue
-        shutil.rmtree(d)
-        removed.append(fid)
-    if removed:
-        from .aircraft_config import forget
-        forget(ws_dir, set(removed))
-        selection = load_selection(ws_dir)
-        before = len(selection.excluded)
-        selection.excluded = [e for e in selection.excluded if e["flight_id"] not in ids]
-        if len(selection.excluded) != before:
-            save_selection(ws_dir, selection)
-    return removed
+class RemovalUnavailable(Exception):
+    """Something that would delete a recording, refused before it changes anything."""
+    def __init__(self, message: str = REMOVAL_UNAVAILABLE):
+        super().__init__(message)
 
 
 def load_selection(ws_dir: Path) -> FleetSelection:
@@ -1566,7 +1614,7 @@ async def flight_bytes_async(ws_dir: Path, fid: str, sources: Callable):
     d = ws_dir / "flights" / fid
     if d.is_dir():
         for p in d.iterdir():
-            if p.is_file() and p.name not in FLIGHT_DOCUMENTS:
+            if p.is_file() and p.name not in FLIGHT_DOCUMENTS and not is_temporary(p.name):
                 data = p.read_bytes()
                 if len(log_units(data, p.name)) == 1:
                     return data, p.name
@@ -2758,6 +2806,12 @@ async def scan_workspace_async(
     from . import flight_ident as _flight_ident
     await _flight_ident.ensure_async(ws_dir, sources)
 
+    # Spec 19 §4: the aircraft configuration reconciled with the aliases, now
+    # that every recording that says whose it is has been read, and the
+    # assessments stored with the analyses brought up to date.
+    from . import aircraft_config as _aircraft_config
+    _aircraft_config.settle(ws_dir)
+
     # Update manifest + registry.
     if manifest.primary_tail_number is None and primary_ident:
         manifest.primary_tail_number = primary_ident
@@ -2915,77 +2969,6 @@ async def reopen_ground_runs_async(ws_dir: Path, sources: Callable = DISK,
 def reopen_ground_runs(*args, **kwargs):
     """`reopen_ground_runs_async` driven to the end at once (disk sources)."""
     return run_now(reopen_ground_runs_async(*args, **kwargs))
-
-
-async def reclassify_existing_flights_async(ws_dir: Path, sources: Callable = DISK) -> list[dict]:
-    """
-    One-time migration helper, not run automatically by scan_workspace():
-    re-applies classify_for_auto_exclusion() to every flight already in
-    the workspace, for a workspace whose flights/ was built before that
-    classifier existed in scan_workspace() at all (every folder-scanned
-    workspace up to that fix ingested ground sessions, short flights,
-    and files with a corrupt internal time gap as real flights, with no
-    filtering whatsoever).
-
-    A flight that now classifies as excludable is removed exactly like
-    remove_flight() removes any other flight, and a fresh exclusions.json
-    entry is written *before* the removal — so a rescan right after
-    (whose "known fingerprints" check no longer finds this flight_id,
-    since its flights/<id> is gone) re-discovers the same source file,
-    re-classifies it the same way, and finds it already excluded rather
-    than silently re-ingesting it. Returns one dict per flight removed:
-    {"flight_id", "filename", "category", "reason"}.
-
-    Not wired into scan_workspace()'s regular per-scan loop deliberately
-    — every future scan only classifies genuinely NEW files, matching
-    load_directory()'s "classified once, not re-litigated every run"
-    model. Re-checking every already-known flight on every routine Sync
-    would be a real, unbounded, unnecessary cost.
-    """
-    min_flight_duration_min = resolve_min_flight_duration_min()
-    reclassified: list[dict] = []
-
-    for fid in list_flight_ids(ws_dir):
-        src = load_sources(ws_dir, fid)
-        if src is None:
-            continue
-        found = (await read_source_bytes_async(ws_dir, src, sources))
-        if found is None:
-            continue  # source unreachable right now — leave it alone, not a false positive
-        content, filename = found
-        try:
-            df, info = load_log_bytes(content, filename)
-        except Exception:
-            continue
-        df = detect_phases(df, verbose=False)
-        category, reason = _exclusions.classify_for_auto_exclusion(df, min_flight_duration_min)
-        if category is None:
-            continue
-
-        version = info.raw.get("recording")
-        key = unit_source_key(content, filename)
-        if version:
-            _exclusions.bind_recording(ws_dir, filename, key, version)
-        _exclusions.add_auto_exclusion(ws_dir, filename, category, reason, key=key, recording=version)
-        if not _exclusions.is_excluded(filename, _exclusions.load_exclusions(ws_dir), key):
-            continue  # this exact filename was already overridden — leave it as a flight
-
-        remove_flight(ws_dir, fid)
-        reclassified.append({"flight_id": fid, "filename": filename, "category": category, "reason": reason})
-
-    if reclassified:
-        manifest = load_manifest(ws_dir)
-        manifest.flight_count = len(list_flight_ids(ws_dir))
-        manifest.updated_at = _now()
-        save_manifest(ws_dir, manifest)
-
-    return reclassified
-
-
-def reclassify_existing_flights(*args, **kwargs):
-    """`reclassify_existing_flights_async` driven to the end at once — for disk sources
-    (the server, the CLI); see log_sources.run_now."""
-    return run_now(reclassify_existing_flights_async(*args, **kwargs))
 
 
 def engine_version_diagnostic(manifest: WorkspaceManifest) -> Optional[dict]:
@@ -3350,7 +3333,7 @@ def source_filename(ws_dir: Path, flight_id: str) -> Optional[str]:
     if imp is not None and imp.log_folder_path == UPLOADED_SOURCE and uploaded_path(ws_dir, flight_id, imp).is_file():
         return imp.filename   # the analysed one of two kept copies (an AXIS pair, v0.16)
     if d.is_dir():
-        others = [p.name for p in d.iterdir() if p.name not in FLIGHT_DOCUMENTS]
+        others = [p.name for p in d.iterdir() if p.name not in FLIGHT_DOCUMENTS and not is_temporary(p.name)]
         if others:
             return others[0]
     return imp.filename if imp else None
@@ -3384,9 +3367,6 @@ def reconcile_journal(ws_dir: Path, *, active_rules: Optional[dict] = None, ship
             live[("reference_pin", metric_id)] = {
                 "what": metric_id, "where": {"metric_id": metric_id}, "note": ref.get("label"), "at": ref.get("set_at"),
             }
-        from .aircraft_config import decisions
-        for ref, title, _ in decisions(ws_dir):
-            live[("changed_setting", ref)] = {"what": title, "where": {"setting": ref, "tab": "aircraft"}}
         # Spec 14 v0.14 §5.3: each channel assignment is a changed setting.
         for raw, value in load_workspace_settings(ws_dir).channel_assignments.items():
             ref = f"channel_assignment:{raw}"
@@ -3406,9 +3386,11 @@ def reconcile_journal(ws_dir: Path, *, active_rules: Optional[dict] = None, ship
             for topic_id, kind in rule_decisions(active_rules, shipped_rules):
                 live[(kind, topic_id)] = {"what": f"Rule: {topic_id}", "where": {"topic_id": topic_id}}
 
+        sync_aircraft_journal(ws_dir)
         store = load_journal(ws_dir)
         stale = [e for e in store["entries"]
                  if e["kind"] in _RECONCILED_KINDS and (e["kind"], e.get("ref_id")) not in live
+                 and not _is_aircraft_entry(e)
                  and (e["kind"] not in ("rule_edit", "disabled_topic") or active_rules is not None)]
         for e in stale:
             remove_journal_entry(ws_dir, kind=e["kind"], ref_id=e["ref_id"])
@@ -3417,6 +3399,45 @@ def reconcile_journal(ws_dir: Path, *, active_rules: Optional[dict] = None, ship
                 ws_dir, kind=kind, ref_id=ref_id, what=d["what"], where=d.get("where"),
                 reason=d.get("reason"), note=d.get("note"), at=d.get("at"), create_only=True,
             )
+
+
+def _is_aircraft_entry(e: dict) -> bool:
+    from .aircraft_config import REF
+    return e["kind"] == "changed_setting" and str(e.get("ref_id")).startswith(REF)
+
+
+def aircraft_journal_dates(ws_dir: Path) -> dict[str, str]:
+    """When each aircraft-configuration entry was made: the date of an
+    assignment an older engine stored without one."""
+    try:
+        return {e["ref_id"]: e["created_at"] for e in load_journal(ws_dir)["entries"]
+                if _is_aircraft_entry(e) and e.get("created_at")}
+    except (OSError, ValueError):
+        return {}
+
+
+def sync_aircraft_journal(ws_dir: Path, state=None) -> None:
+    """The register's aircraft-configuration entries: one per assignment in
+    force, keyed by its id (Spec 14 §6.1). A part a split made is dated as
+    its original and takes its note. While the configuration can't be read
+    nobody knows which decisions are in force, so the entries stay as they are."""
+    from . import aircraft_config
+    state = state or aircraft_config.config_state(ws_dir)
+    if state.kind in ("damaged", "unsupported"):
+        return
+    with _JOURNAL_LOCK:
+        entries = {e["ref_id"]: e for e in load_journal(ws_dir)["entries"] if _is_aircraft_entry(e)}
+        live = {ref: (title, a) for ref, title, a in aircraft_config.decisions(state)}
+        for ref, (title, a) in live.items():
+            if ref in entries:
+                rewrite_journal_entry(ws_dir, entries[ref]["id"], what=title)
+                continue
+            original = entries.get(aircraft_config.REF + state.origins.get(a["assignment_id"], "")) or {}
+            upsert_journal_entry(ws_dir, kind="changed_setting", ref_id=ref, what=title,
+                                 where={"setting": ref, "tab": "aircraft"}, note=original.get("note"),
+                                 at=a.get("created_at") or original.get("created_at"), create_only=True)
+        for ref in entries.keys() - live.keys():
+            remove_journal_entry(ws_dir, kind="changed_setting", ref_id=ref)
 
 
 _RECONCILED_KINDS = ("limit_filter", "annotation", "reference_pin", "exclusion", "rule_edit", "disabled_topic",

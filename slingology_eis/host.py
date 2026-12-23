@@ -43,12 +43,13 @@ from typing import Any, Callable, Optional
 import numpy as np
 import pandas as pd
 
-from . import __version__
+from . import __build__, __version__
 from . import exclusions as _exclusions
 from . import serialize as _json_serialize
 from . import data_location
 from . import workspace as ws
 from .channels import CHANNEL_REGISTRY, MAX_CHART_SLOTS, SLOT_GROUPS
+from .aircraft_config import ConfigFault as _ConfigFault
 from .cli import _REPO_ROOT, _write_workspace, resolve_logs_dir, resolve_workspace_dir
 from .presets import validate_chart_preset
 from .contract import content_hash
@@ -275,9 +276,9 @@ def _load_workspace_flights(workspace_dir: Path) -> list[FlightAnalysis]:
         return []
     out = []
     for d in sorted(flights_dir.iterdir()):
-        f = d / "analysis.json"
-        if f.exists():
-            out.append(_dataclass_from_dict(FlightAnalysis, json.loads(f.read_text())))
+        fa = ws.load_flight_analysis(workspace_dir, d.name)
+        if fa is not None:
+            out.append(fa)
     return out
 
 
@@ -440,28 +441,30 @@ def _setting_text(d: dict) -> str:
     return f"{_setting_value(d, 'current')} (shipped: {_setting_value(d, 'shipped')})"
 
 
+def _config_change_allowed(ctx: dict) -> None:
+    if _is_running(ctx, "scan"):
+        raise RpcError("BUSY", "Wait for Sync to finish before changing configuration.")
+
+
 def op_aircraft_config(params: dict, ctx: dict) -> dict:
+    """The aircraft's SkyView configuration (Spec 19): the view, or one
+    change. What can go wrong has its own error (aircraft_config.ConfigFault,
+    mapped by the dispatcher); anything else is an internal error."""
     from . import aircraft_config
     _require_active(ctx)
     root = ctx["workspace_dir"]
-    try:
-        if params.get("action") and _is_running(ctx, "scan"):
-            raise RpcError("BUSY", "Wait for Sync to finish before changing configuration.")
-        if params.get("action") == "import":
-            if len(params["files"]) != 2:
-                raise RpcError("BAD_PARAMS", "Choose one DFG and one SFG from the same export.")
-            files = []
-            for item in params["files"]:
-                content, name = _log_content(item, ctx)
-                files.append({"filename": name, "content": content})
-            params = {**params, "files": files}
-        with aircraft_config.LOCK:
-            result = aircraft_config.settings(root, params)
-        if params.get("action"):
-            ws.reconcile_journal(root, active_rules=_resolve_rules(ctx), shipped_rules=_default_rules())
-        return result
-    except (KeyError, ValueError, TypeError, AttributeError, StopIteration, OverflowError) as exc:
-        raise RpcError("BAD_PARAMS", "Check the aircraft, recording selection, export time and paired SkyView DFG/SFG files.") from exc
+    if params.get("action"):
+        _config_change_allowed(ctx)
+    if params.get("action") == "import":
+        files = params.get("files")
+        if not isinstance(files, list) or len(files) != 2 or not all(isinstance(f, dict) for f in files):
+            raise RpcError("BAD_PARAMS", "Choose one DFG and one SFG from the same export.")
+        params = {**params, "files": [{"filename": name, "content": content}
+                                      for content, name in (_log_content(item, ctx) for item in files)]}
+    result = aircraft_config.settings(root, params)
+    if params.get("action"):
+        ws.reconcile_journal(root, active_rules=_resolve_rules(ctx), shipped_rules=_default_rules())
+    return result
 
 
 def op_list_changed_settings(params: dict, ctx: dict) -> Any:
@@ -471,12 +474,17 @@ def op_list_changed_settings(params: dict, ctx: dict) -> Any:
     _require_active(ctx)
     workspace_dir = ctx["workspace_dir"]
     ws.reconcile_journal(workspace_dir, active_rules=_resolve_rules(ctx), shipped_rules=_default_rules())
-    from .aircraft_config import decisions
+    from .aircraft_config import config_state, decisions
     entries = {e["ref_id"]: e["id"] for e in ws.load_journal(workspace_dir)["entries"] if e["kind"] == "changed_setting"}
+    config = config_state(workspace_dir)
+    # A file that can't be read is one row that says so (Spec 19 §4.1); it
+    # names no assignment, so there is nothing to reset.
+    unread = {"damaged": "File damaged", "unsupported": "Written by a newer version"}.get(config.kind)
     return {"settings": [
         {"ref_id": ref, "label": title, "current": a["config_id"][:10], "shipped": "Automatic",
-         "entry_id": entries.get(ref)} for ref, title, a in decisions(workspace_dir)
-    ] + [
+         "entry_id": entries.get(ref)} for ref, title, a in decisions(config)
+    ] + ([{"ref_id": "aircraft_config", "label": "Aircraft configuration", "current": unread,
+           "shipped": "Automatic", "entry_id": None}] if unread else []) + [
         {"ref_id": d["ref_id"], "label": d["label"], "current": _setting_value(d, "current"),
          "shipped": _setting_value(d, "shipped"), "entry_id": entries.get(d["ref_id"])}
         for d in ws.setting_decisions(ws.load_selection(workspace_dir).baseline_config)
@@ -495,16 +503,15 @@ def op_reset_setting(params: dict, ctx: dict) -> Any:
     (other settings, pinned references) stays; the entry goes."""
     _require_active(ctx)
     workspace_dir = ctx["workspace_dir"]
-    if str(params["ref_id"]).startswith("aircraft_config:"):
-        from .aircraft_config import decisions, read
-        for ref, _, assignment in decisions(workspace_dir):
-            if ref == params["ref_id"]:
-                group = next(g for g in read(workspace_dir)["groups"] if assignment in g["assignments"])
-                op_aircraft_config({"action": "assign", "aircraft_idents": group["aircraft_idents"],
-                                    "flight_ids": assignment["flight_ids"]}, ctx)
-                break
+    if not isinstance(params.get("ref_id"), str) or not params["ref_id"]:
+        raise RpcError("BAD_PARAMS", "Choose the setting to reset.")
+    from . import aircraft_config
+    if params["ref_id"].startswith(aircraft_config.REF):
+        _config_change_allowed(ctx)
+        aircraft_config.reset(workspace_dir, params["ref_id"][len(aircraft_config.REF):])
+        ws.reconcile_journal(workspace_dir, active_rules=_resolve_rules(ctx), shipped_rules=_default_rules())
         return _get_or_build_fleet(workspace_dir).to_dict()
-    if str(params["ref_id"]).startswith("channel_assignment:"):
+    if params["ref_id"].startswith("channel_assignment:"):
         # Spec 14 v0.14 §5.3: Reset to shipped clears the assignment; the
         # affected flights become Needs re-analysis.
         raw = params["ref_id"].split(":", 1)[1]
@@ -878,10 +885,9 @@ async def op_flights_find(params: dict, ctx: dict) -> Any:
 
 def op_get_flight(params: dict, ctx: dict) -> Any:
     flight_id = params["flight_id"]
-    f = ctx["workspace_dir"] / "flights" / flight_id / "analysis.json"
-    if not f.exists():
+    fa = ws.load_flight_analysis(ctx["workspace_dir"], flight_id)
+    if fa is None:
         raise RpcError("NOT_FOUND", f"no flight {flight_id} in this workspace")
-    fa = _dataclass_from_dict(FlightAnalysis, json.loads(f.read_text()))
     fleet = _get_or_build_fleet(ctx["workspace_dir"])
     annotations = ws.annotations_for_flight(ctx["workspace_dir"], flight_id)
     iset = evaluate_insights(fa, fleet, _resolve_rules(ctx), annotations=annotations,
@@ -955,8 +961,10 @@ def op_get_fleet(params: dict, ctx: dict) -> Any:
 def _pressure_counts(ctx, fleet):
     from . import aircraft_config
     root = ctx["workspace_dir"]
-    if not aircraft_config.read(root)["groups"]:
+    config = aircraft_config.config_state(root)
+    if config.kind in ("absent", "valid") and not config.configured:
         return {}
+    status = {"aircraft_config_status": config.status} if config.status else {}
     counts = {}
     for fid in fleet.flight_ids:
         fa = ws.load_flight_analysis(root, fid)
@@ -964,7 +972,7 @@ def _pressure_counts(ctx, fleet):
         if result:
             state = result["state"]
             counts[state] = counts.get(state, 0) + 1
-    return {"pressure_counts": counts} if counts else {}
+    return {**({"pressure_counts": counts} if counts else {}), **status}
 
 
 def op_get_trends_panels(params: dict, ctx: dict) -> Any:
@@ -1409,6 +1417,8 @@ async def op_list_flights_with_status(params: dict, ctx: dict) -> Any:
     stale = set(stale_ids)
 
     from . import flight_ident as fi
+    from .drive.sync import removal_deferred
+    removed_elsewhere = set(removal_deferred(workspace_dir))
     names = fi.load_names(workspace_dir)
     rows = []
     for fid in ws.list_flight_ids(workspace_dir):
@@ -1471,6 +1481,8 @@ async def op_list_flights_with_status(params: dict, ctx: dict) -> Any:
             "reference_eligible": not _exclusions.is_ground_run(fa),
             "excluded_reason": None if _exclusions.is_ground_run(fa) else excluded.get(fid),
             "status": status,
+            # Spec 17 §9 (v0.9): removed on another computer, still here.
+            **({"removed_elsewhere": True} if fid in removed_elsewhere else {}),
             "different_tail_number": src.different_tail_number if src else None,
             "filename": last_import.filename if last_import else (_source_filename(workspace_dir, fid) or ""),
             # Spec 03 v0.22 §5.1: the Source column names the format.
@@ -2210,39 +2222,12 @@ def op_delete_annotation(params: dict, ctx: dict) -> Any:
     return {"deleted": deleted}
 
 
-def op_remove_missing_flight(params: dict, ctx: dict) -> Any:
-    return {"removed": ws.remove_missing_flight(ctx["workspace_dir"], params["flight_id"])}
-
-
-async def op_remove_flight(params: dict, ctx: dict) -> Any:
-    """
-    General remove (any status, not just Missing) — followed by the same
-    scan_workspace a manual Rescan runs, so the workspace's flights/
-    directory and the removed one's log_folders/fingerprint bookkeeping
-    settle back into a consistent state in one round trip, and by a fleet
-    rebuild since removal (unlike exclude/include) changes what's on disk,
-    not just what's selected.
-    """
-    _require_active(ctx)
-    workspace_dir = ctx["workspace_dir"]
-    removed = ws.remove_flight(workspace_dir, params["flight_id"])
-    scan_result = await ws.scan_workspace_async(workspace_dir, ctx["registry_path"], sources=_sources(ctx)) if removed else None
-    if removed:
-        ws.rebuild_fleet(workspace_dir)
-    return {"removed": removed, "scan_result": scan_result.to_dict() if scan_result else None}
-
-
-async def op_remove_flights(params: dict, ctx: dict) -> Any:
-    """Multi-select form of op_remove_flight — removes every requested
-    flight first, then runs exactly one scan_workspace and one fleet
-    rebuild for the whole batch rather than one pair per flight."""
-    _require_active(ctx)
-    workspace_dir = ctx["workspace_dir"]
-    removed_ids = ws.remove_flights(workspace_dir, params["flight_ids"])
-    scan_result = await ws.scan_workspace_async(workspace_dir, ctx["registry_path"], sources=_sources(ctx)) if removed_ids else None
-    if removed_ids:
-        ws.rebuild_fleet(workspace_dir)
-    return {"removed_flight_ids": removed_ids, "scan_result": scan_result.to_dict() if scan_result else None}
+def op_removal_unavailable(params: dict, ctx: dict) -> Any:
+    """remove_flight, remove_flights, remove_missing_flight and
+    reclassify_flights (which removes what it reclassifies). `_check` has
+    already refused them before anything was read; this is the same answer
+    for a caller that reaches the operation some other way."""
+    raise RpcError("UNSUPPORTED_IN_HOST", ws.REMOVAL_UNAVAILABLE)
 
 
 # ── workspace management (Spec 02 v0.5) ──────────────────────────────────
@@ -2378,7 +2363,8 @@ def op_preview_workspace_export(params: dict, ctx: dict) -> Any:
     appears in the sender's own text, which anonymising leaves as written."""
     from . import workspace_export as wx
     _require_active(ctx)
-    return {"identity_mentions": wx.identity_mentions(ctx["workspace_dir"])}
+    return {"identity_mentions": wx.identity_mentions(ctx["workspace_dir"]),
+            **({"damaged_documents": damaged} if (damaged := wx.damaged_documents(ctx["workspace_dir"])) else {})}
 
 
 def _export_contents(params: dict, ctx: dict):
@@ -2567,22 +2553,6 @@ async def _reopen_ground_runs(ctx: dict) -> list[str]:
 
 def op_get_scan_progress(params: dict, ctx: dict) -> Any:
     return ctx.get("scan_progress", {"active": False})
-
-
-async def op_reclassify_flights(params: dict, ctx: dict) -> Any:
-    """
-    One-time migration action for a workspace scanned before
-    scan_workspace() gained ground-session/short-flight/corrupt-log
-    filtering (workspace.reclassify_existing_flights's docstring has the
-    full rationale) — not part of the regular Sync flow, a separate,
-    explicitly-triggered op.
-    """
-    _require_active(ctx)
-    workspace_dir = ctx["workspace_dir"]
-    reclassified = await ws.reclassify_existing_flights_async(workspace_dir, _sources(ctx))
-    if reclassified:
-        ws.rebuild_fleet(workspace_dir)
-    return {"reclassified": reclassified}
 
 
 # ── Data location (Spec 02 v0.10 §5.8.1, Spec 14 v0.12 §5.2) ─────────────────
@@ -3253,9 +3223,45 @@ def _journal_display(workspace_dir: Path, entry: dict, limit_labels: Optional[di
 
 
 def op_save_workspace_settings(params: dict, ctx: dict) -> Any:
+    from . import aircraft_config
+    root = ctx["workspace_dir"]
     settings = ws.WorkspaceSettings.from_dict(params["settings"])
-    ws.save_workspace_settings(ctx["workspace_dir"], settings)
-    return settings.to_dict()
+    try:
+        realiased = (aircraft_config.alias_closure(settings.aircraft_aliases)
+                     != aircraft_config.alias_closure(ws.load_workspace_settings(root).aircraft_aliases))
+        # Only a workspace with a configuration can be affected.
+        realiased = realiased and aircraft_config.config_state(root).configured
+    except (ValueError, aircraft_config.ConfigBusy):
+        realiased = False                      # unreadable now: this save replaces it, and readers reconcile
+    before = _pressure_states(root) if realiased else {}
+    ws.save_workspace_settings(root, settings)
+    if not realiased:
+        return settings.to_dict()
+    # Spec 19 §4: the aliases say which recordings share a configuration.
+    # They are saved, and what readers see already follows; storing the
+    # reconciled configuration is bookkeeping. During a Sync its end does it.
+    # Not in the browser: it stores an operation's files one by one, in name
+    # order, so a tab closed in between would keep a configuration reconciled
+    # with aliases that were never stored — read back as aliases removed, and
+    # its exports detached. The next change or Sync stores it there.
+    if not _is_running(ctx, "scan"):
+        if ctx.get("host") != "browser":
+            aircraft_config.settle(root)
+        ws.sync_aircraft_journal(root)
+    after = _pressure_states(root)
+    return {**settings.to_dict(),
+            "configuration_changes": sum(1 for fid in after if after[fid] != before.get(fid, after[fid]))}
+
+
+def _pressure_states(root: Path) -> dict:
+    """Each SkyView recording's configuration, as readers see it now."""
+    out = {}
+    for fa in ws.load_all_flight_analyses(root):
+        ref = fa.header.get("skyview_pressure")
+        if ref is not None:
+            a = ref.get("assessment") or {}
+            out[fa.flight_id] = (a.get("applicability"), a.get("state"), a.get("config_id"))
+    return out
 
 
 # ── Research (Spec 06 §11) ────────────────────────────────────────────────
@@ -4158,7 +4164,9 @@ _FEATURES = {
 
 def op_get_capabilities(params: dict, ctx: dict) -> Any:
     host = ctx.get("host", "server")
-    features = dict(_FEATURES[host], engine_status_bit=True)
+    features = dict(_FEATURES[host], engine_status_bit=True,
+                    # Spec 19 §4.2 (v0.9): on no host yet. The operations refuse for themselves.
+                    remove_recordings=False, remove_recordings_reason=ws.REMOVAL_UNAVAILABLE)
     # How folders are added follows the log sources the transport installed.
     factory = ctx.get("log_sources")
     if factory is not None:
@@ -4174,7 +4182,7 @@ def op_get_capabilities(params: dict, ctx: dict) -> Any:
         features["drive_sync"] = _drive_enabled(ctx) and sys.platform not in ("emscripten", "wasi")
     # Spec 14 v0.27: which app this is — the page, a local server, or the one Claude Desktop started.
     runtime = "browser" if host == "browser" else ctx.get("launched_by", "local_server")
-    return {"host": host, "runtime": runtime, "engine_version": __version__, "host_version": __version__,
+    return {"host": host, "runtime": runtime, "engine_version": __version__, "host_version": __build__,
             "features": features}
 
 
@@ -4255,9 +4263,9 @@ _OPS: dict[str, Callable[[dict, dict], Any]] = {
     "copy_filters": op_copy_filters,
     "save_annotation": op_save_annotation,
     "delete_annotation": op_delete_annotation,
-    "remove_missing_flight": op_remove_missing_flight,
-    "remove_flight": op_remove_flight,
-    "remove_flights": op_remove_flights,
+    "remove_missing_flight": op_removal_unavailable,
+    "remove_flight": op_removal_unavailable,
+    "remove_flights": op_removal_unavailable,
     "list_workspaces": op_list_workspaces,
     "create_workspace": op_create_workspace,
     "switch_workspace": op_switch_workspace,
@@ -4266,7 +4274,7 @@ _OPS: dict[str, Callable[[dict, dict], Any]] = {
     "add_log_folder": op_add_log_folder,
     "scan_workspace": op_scan_workspace,
     "get_scan_progress": op_get_scan_progress,
-    "reclassify_flights": op_reclassify_flights,
+    "reclassify_flights": op_removal_unavailable,
     "get_app_settings": op_get_app_settings,
     "save_app_settings": op_save_app_settings,
     "get_chart_presets": op_get_chart_presets,
@@ -4468,10 +4476,17 @@ _HOST_ONLY.update({op: {"server", "browser"} for op in (
 _HOST_ONLY["drive_browser_token"] = {"browser"}
 
 
+# Spec 19 §4.2 (v0.9): nothing deletes a recording, on any host. Refused here,
+# before the operation, its parameters or the workspace are looked at.
+_REMOVAL_OPS = frozenset({"remove_flight", "remove_flights", "remove_missing_flight", "reclassify_flights"})
+
+
 def _check(op: str, ctx: dict) -> None:
     """The rules every transport shares, before an operation runs."""
     if op not in _OPS:
         raise RpcError("UNKNOWN_OP", f"unknown operation: {op}")
+    if op in _REMOVAL_OPS:
+        raise RpcError("UNSUPPORTED_IN_HOST", ws.REMOVAL_UNAVAILABLE)
     allowed = _HOST_ONLY.get(op)
     if allowed is not None and ctx.get("host", "server") not in allowed:
         raise RpcError("UNSUPPORTED_IN_HOST", f"{op} isn't available in this host")
@@ -4500,6 +4515,8 @@ def dispatch(op: str, params: dict, ctx: dict) -> Any:
         return result
     except RpcError:
         raise
+    except _ConfigFault as e:
+        raise RpcError(e.code, str(e)) from e
     except Exception as e:  # noqa: BLE001 — an envelope always answers
         raise RpcError("INTERNAL_ERROR", f"{type(e).__name__}: {e}") from e
 
@@ -4515,6 +4532,8 @@ async def dispatch_async(op: str, params: dict, ctx: dict) -> Any:
         return result
     except RpcError:
         raise
+    except _ConfigFault as e:
+        raise RpcError(e.code, str(e)) from e
     except Exception as e:  # noqa: BLE001 — an envelope always answers
         raise RpcError("INTERNAL_ERROR", f"{type(e).__name__}: {e}") from e
 

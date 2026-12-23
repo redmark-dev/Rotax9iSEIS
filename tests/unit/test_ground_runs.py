@@ -5,6 +5,7 @@ skipped ground runs are reopened once. Synthetic logs only."""
 from __future__ import annotations
 
 import json
+import shutil
 
 from slingology_eis import exclusions as X, host, workspace as ws
 from slingology_eis.limits import load_engine_config
@@ -83,7 +84,7 @@ def test_skipped_ground_runs_are_reopened_once(isolated_packaged_home):  # noqa:
     d = ctx["workspace_dir"]
     run = next(r for r in _rows(ctx) if r["status"] == "ground_session")
     # Back to how a pre-v0.30 workspace stored it: no flight, an auto entry.
-    ws.remove_flight(d, run["flight_id"])
+    shutil.rmtree(d / "flights" / run["flight_id"])
     data = X.load_exclusions(d)
     data["entries"].append({**data["entries"][0], "filename": run["filename"], "reason": "no airborne phase detected",
                             "source_key": None})
@@ -152,7 +153,7 @@ def test_a_skipped_short_flight_is_reopened(isolated_packaged_home):  # noqa: F8
     host.dispatch("import_files", {"files": [{"content": _one_file(_skyview(), _short()), "filename": NAME}]}, ctx)
     d = ctx["workspace_dir"]
     short = next(r for r in _rows(ctx) if r["status"] == "short_flight")
-    ws.remove_flight(d, short["flight_id"])
+    shutil.rmtree(d / "flights" / short["flight_id"])
     data = X.load_exclusions(d)
     data["entries"].append({"filename": short["filename"], "source": "auto", "category": "short_flight",
                             "reason": "below minimum flight duration (5 min < 10 min)", "excluded_at": "", "user_override": False})

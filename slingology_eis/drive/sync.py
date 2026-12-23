@@ -43,7 +43,12 @@ gives a flight another machine added a `sources.json` that points at the
 workspace's Drive folder (source.DRIVE_FOLDER_NAME), so its log is read
 from the pool the first time it is opened, and the scan's fast path
 recognises it without reading it. A flight removed on another machine (in
-the manifest this machine last saw, absent now) is removed here.
+the manifest this machine last saw, absent now) stays here: nothing
+deletes a recording (Spec 19 §4.2). It is listed in `removal_deferred`,
+shown as removed elsewhere, and left out of every push — its log, its
+documents and its manifest entry — so it isn't created again for the
+machine that removed it. If that machine brings it back, it is an
+ordinary flight again.
 """
 from __future__ import annotations
 
@@ -57,6 +62,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable, Iterable, Optional
 
+from .. import aircraft_config as _aircraft_config
 from .. import workspace as ws
 from .. import workspace_export as wx
 from ..loader import source_key as _source_key, split_session_name
@@ -103,14 +109,26 @@ def sync_class(rel: str) -> Optional[str]:
     return None
 
 
-def local_docs(ws_dir: Path) -> dict[str, str]:
+def removal_deferred(ws_dir: Path, state: Optional[dict] = None) -> list[str]:
+    """The flights removed on another machine and still here."""
+    state = load_state(ws_dir) if state is None else state
+    return [fid for fid in state.get("removal_deferred") or [] if (ws_dir / "flights" / fid).is_dir()]
+
+
+def _flight_of(rel: str) -> Optional[str]:
+    return rel.split("/")[1] if rel.startswith("flights/") else None
+
+
+def local_docs(ws_dir: Path, state: Optional[dict] = None) -> dict[str, str]:
+    """The documents here that take part in the sync."""
+    left_out = set(removal_deferred(ws_dir, state))
     out = {}
     for p in sorted(ws_dir.rglob("*")):
         if not p.is_file() or p.name in _IGNORED or p.name.startswith("."):
             continue
         rel = p.relative_to(ws_dir).as_posix()
         cls = sync_class(rel)
-        if cls is not None:
+        if cls is not None and _flight_of(rel) not in left_out:
             out[rel] = cls
     return out
 
@@ -163,6 +181,10 @@ def write_doc(ws_dir: Path, rel: str, data: bytes) -> None:
         if local.get("last_view") is not None:
             incoming["last_view"] = local["last_view"]
         data = json.dumps(incoming, indent=2).encode()
+    if rel == _aircraft_config.DOCUMENT:
+        with _aircraft_config.config_lock(ws_dir):   # one writer among this computer's processes (Spec 02 §5.8)
+            _atomic_write(ws_dir / rel, data)
+        return
     _atomic_write(ws_dir / rel, data)
 
 
@@ -171,7 +193,8 @@ def write_doc(ws_dir: Path, rel: str, data: bytes) -> None:
 def _empty_state() -> dict:
     return {"version": 1, "linked": False, "folder_id": None, "linked_at": None,
             "last_pull_at": None, "last_push_at": None, "last_error": None,
-            "files": {}, "manifest": None, "flights_seen": [], "keys": [], "conflicts": []}
+            "files": {}, "manifest": None, "flights_seen": [], "keys": [], "conflicts": [],
+            "removal_deferred": []}
 
 
 def load_state(ws_dir: Path) -> dict:
@@ -222,7 +245,10 @@ def _canonical(obj: dict) -> bytes:
 def build_manifest(ws_dir: Path, registry_path: Optional[Path] = None) -> dict:
     m = ws.load_manifest(ws_dir)
     flights = []
+    left_out = set(removal_deferred(ws_dir))
     for fid in ws.list_flight_ids(ws_dir):
+        if fid in left_out:
+            continue
         src = ws.load_sources(ws_dir, fid)
         if src is None:
             continue
@@ -361,8 +387,8 @@ def _pull(ws_dir: Path, b: DriveBackend, registry_path: Optional[Path] = None, d
         state = load_state(ws_dir)
         lay = layout(b)
         remote = _remote_files(b, state["folder_id"])
-        out = {"pulled": [], "deleted_locally": [], "flights_added": [], "flights_updated": [], "flights_removed": [],
-               "conflicts": []}
+        out = {"pulled": [], "deleted_locally": [], "flights_added": [], "flights_updated": [],
+               "flights_removal_deferred": [], "conflicts": []}
         take = set(take_drive)
 
         mf = remote.pop(DRIVE_MANIFEST, None)
@@ -372,7 +398,6 @@ def _pull(ws_dir: Path, b: DriveBackend, registry_path: Optional[Path] = None, d
             _unlink_locked(ws_dir, registry_path, "deleted_in_drive")
             out["drive_copy_deleted"] = True
             return out
-        removed_fids: set[str] = set()
         if mf is not None and (state.get("manifest") or {}).get("version") != mf.version:
             man = json.loads(b.download(mf.id))
             remote_flights = {f["flight_id"]: f for f in man.get("flights", [])}
@@ -396,20 +421,21 @@ def _pull(ws_dir: Path, b: DriveBackend, registry_path: Optional[Path] = None, d
                 # A flight here that another computer extended with a longer
                 # SkyView download (a promoted recording): reported, not silent.
                 out["flights_updated"] = sorted(updated)
-            for fid in sorted((set(state.get("flights_seen") or []) - set(remote_flights)) & local):
-                ws.remove_flight(ws_dir, fid)
-                removed_fids.add(fid)
-            out["flights_removed"] = sorted(removed_fids)
+            gone = (set(state.get("flights_seen") or []) - set(remote_flights)) & local
+            before = set(removal_deferred(ws_dir, state))
+            state["removal_deferred"] = sorted((before | gone) - set(remote_flights))
+            out["flights_removal_deferred"] = sorted(gone - before)
             state["flights_seen"] = sorted(remote_flights)
             state["keys"] = sorted(_manifest_keys(man) | set(state.get("keys") or []))
             state["manifest"] = {"id": mf.id, "version": mf.version, "sha256": _sha(_canonical(man))}
 
+        left_out = set(removal_deferred(ws_dir, state))
         for rel, f in sorted(remote.items()):
             cls = sync_class(rel)
             if cls is None:
                 continue
-            fid = rel.split("/")[1] if rel.startswith("flights/") else None
-            if fid is not None and (fid in removed_fids or not (ws_dir / "flights" / fid).is_dir()):
+            fid = _flight_of(rel)
+            if fid is not None and (fid in left_out or not (ws_dir / "flights" / fid).is_dir()):
                 continue
             seen = state["files"].get(rel)
             if seen and seen.get("version") == f.version and rel not in take:
@@ -424,7 +450,10 @@ def _pull(ws_dir: Path, b: DriveBackend, registry_path: Optional[Path] = None, d
                 continue
             local_changed = (lsha is not None) if seen is None else (lsha != seen.get("sha256"))
             if not local_changed or drive_wins or rel in take:
-                write_doc(ws_dir, rel, data)
+                try:
+                    write_doc(ws_dir, rel, data)
+                except _aircraft_config.ConfigBusy:
+                    continue                   # being changed here right now: the next pull takes it
                 _record(state, rel, f, dsha)
                 _clear_conflict(state, rel)
                 out["pulled"].append(rel)
@@ -439,7 +468,9 @@ def _pull(ws_dir: Path, b: DriveBackend, registry_path: Optional[Path] = None, d
                 continue
             seen = state["files"].pop(rel)
             lbytes = doc_bytes(ws_dir, rel)
-            if lbytes is not None and _sha(lbytes) == seen.get("sha256"):
+            # A flight's documents gone from Drive are part of its removal
+            # there, whether or not its manifest says so yet: kept here.
+            if _flight_of(rel) is None and lbytes is not None and _sha(lbytes) == seen.get("sha256"):
                 (ws_dir / rel).unlink()
                 out["deleted_locally"].append(rel)
             _clear_conflict(state, rel)
@@ -448,7 +479,7 @@ def _pull(ws_dir: Path, b: DriveBackend, registry_path: Optional[Path] = None, d
         state["last_pull_at"] = _now()
         state["last_error"] = None
         save_state(ws_dir, state)
-        if registry_path is not None and (out["flights_added"] or out["flights_removed"]):
+        if registry_path is not None and out["flights_added"]:
             ws._touch_registry_entry(registry_path, ws.load_manifest(ws_dir).id,
                                      flight_count=len(ws.list_flight_ids(ws_dir)))
         return out
@@ -462,7 +493,10 @@ def _upload_logs(ws_dir: Path, b: DriveBackend, lay: Layout, sources: Callable) 
     next push."""
     pool = _pool(b, lay)
     uploaded, pending = 0, []
+    left_out = set(removal_deferred(ws_dir))
     for fid in ws.list_flight_ids(ws_dir):
+        if fid in left_out:
+            continue
         src = ws.load_sources(ws_dir, fid)
         if src is None:
             continue
@@ -567,7 +601,10 @@ def _push(ws_dir: Path, b: DriveBackend, sources: Callable = DISK, registry_path
                     state["flights_seen"] = sorted(f["flight_id"] for f in man["flights"])
                     out["pushed"].append(DRIVE_MANIFEST)
         if not out["manifest_conflict"]:
-            state["keys"] = sorted(_manifest_keys(man))
+            # What this machine may read from the pool: the manifest's logs,
+            # and those of a flight kept here after its removal elsewhere.
+            kept = (ws.load_sources(ws_dir, fid) for fid in removal_deferred(ws_dir, state))
+            state["keys"] = sorted(_manifest_keys(man) | {i.artifact_key for src in kept if src for i in src.imports})
 
         out["conflicts"] = [c["path"] for c in state["conflicts"]]
         state["last_push_at"] = _now()
@@ -601,7 +638,7 @@ def sync(ws_dir: Path, b: DriveBackend, sources: Callable = DISK, registry_path:
     pushed = push(ws_dir, b, sources, registry_path)
     if pushed["manifest_conflict"]:
         again = pull(ws_dir, b, registry_path)
-        for k in ("pulled", "flights_added", "flights_updated", "flights_removed", "deleted_locally"):
+        for k in ("pulled", "flights_added", "flights_updated", "flights_removal_deferred", "deleted_locally"):
             pulled[k] = sorted(set(pulled[k]) | set(again[k]))
         pushed = push(ws_dir, b, sources, registry_path)
     return {"pull": pulled, "push": pushed, "conflicts": pushed["conflicts"]}
@@ -627,7 +664,7 @@ def link(ws_dir: Path, b: DriveBackend, registry_path: Path, sources: Callable =
         folder = find_folder(b, lay.workspaces_id, m.id, True, {APP_KIND: "workspace", APP_WORKSPACE_ID: m.id})
         state = load_state(ws_dir)
         if state.get("folder_id") != folder.id:
-            state = {**_empty_state(), "keys": state.get("keys") or []}
+            state = {**_empty_state(), "keys": state.get("keys") or [], "removal_deferred": removal_deferred(ws_dir, state)}
         state.update(linked=True, folder_id=folder.id, linked_at=state.get("linked_at") or _now(), unlinked=None)
         save_state(ws_dir, state)
         _set_registry_link(registry_path, m.id, {"folder_id": folder.id, "linked_at": state["linked_at"]})

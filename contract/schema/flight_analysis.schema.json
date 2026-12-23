@@ -38,8 +38,20 @@
                 "state": { "enum": ["Qualified", "Plain entry", "Conflicting — unverified", "Unverified"] },
                 "map_present": { "type": "boolean" },
                 "slot": { "type": "string" },
-                "differential": { "enum": [0, 1] }
+                "differential": { "enum": [0, 1] },
+                "reason": {
+                  "enum": ["config_damaged", "config_unsupported"],
+                  "description": "Spec 19 §4.1 (v0.9): why it is unknown — the configuration file can't be read, or was written by a newer version."
+                },
+                "basis": {
+                  "type": "string",
+                  "description": "Spec 19 §4.1 (v0.9): what it was computed from — a hash of the configuration's state and exact bytes, the alias closure and the rules. Absent on one stored by an engine before this build."
+                }
               }
+            },
+            "assessment_source": {
+              "enum": ["stored", "recomputed", "config_damaged", "config_unsupported"],
+              "description": "Spec 19 §4.1 (v0.9): how this reader came by `assessment`. Computed on read; never stored."
             }
           }
         },

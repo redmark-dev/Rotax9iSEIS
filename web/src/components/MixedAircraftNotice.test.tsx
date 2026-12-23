@@ -4,6 +4,7 @@ import { MixedAircraftNotice } from "./MixedAircraftNotice";
 
 const state = {
   aliases: [] as string[][],
+  changes: undefined as number | undefined,
 };
 
 vi.mock("../lib/engineClient", () => ({
@@ -16,7 +17,7 @@ vi.mock("../lib/engineClient", () => ({
     getWorkspaceSettings: async () => ({ active_engine_profile: "916iS", aircraft_aliases: state.aliases }),
     saveWorkspaceSettings: async (s: { aircraft_aliases: string[][] }) => {
       state.aliases = s.aircraft_aliases;
-      return s;
+      return { ...s, configuration_changes: state.changes };
     },
   }),
 }));
@@ -24,6 +25,20 @@ vi.mock("../lib/engineClient", () => ({
 describe("MixedAircraftNotice", () => {
   beforeEach(() => {
     state.aliases = [];
+    state.changes = undefined;
+  });
+
+  it("says how many recordings' SkyView configuration the grouping changed, after the notice is gone", async () => {
+    state.changes = 3;
+    const { container } = render(<MixedAircraftNotice usingFixture={false} />);
+    fireEvent.click(await screen.findByText("These are the same aircraft…"));
+    fireEvent.click(screen.getByLabelText("N117ZS"));
+    fireEvent.click(screen.getByLabelText("N456CD"));
+    fireEvent.click(screen.getByText("Confirm same aircraft"));
+    expect((await screen.findByRole("status")).textContent).toContain("The SkyView configuration of 3 recordings changed");
+    await waitFor(() => expect(screen.queryByText(/This workspace contains flights/)).toBeNull());
+    fireEvent.click(screen.getByText("dismiss"));
+    expect(container.textContent).toBe("");
   });
 
   it("shows the notice with both tail numbers when there are two distinct aircraft", async () => {

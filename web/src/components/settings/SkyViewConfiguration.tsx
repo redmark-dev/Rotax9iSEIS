@@ -1,9 +1,10 @@
 import { useEffect, useState } from "react";
 import { getEngineClient, type ConfigView } from "../../lib/engineClient";
-import type { ConfigGroup } from "../../types/contract";
+import type { ConfigGroup, ConfigOutcome } from "../../types/contract";
 
 const client = getEngineClient();
 const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+const panel = { padding: 16, marginBottom: 16, fontSize: 13, borderRadius: 10, background: "var(--panel)", border: "1px solid var(--border)" } as const;
 const rowStyle = { display: "flex", flexWrap: "wrap", alignItems: "center", gap: 10, marginBlock: 10 } as const;
 
 function localInput(utc?: string) {
@@ -31,6 +32,24 @@ function label(def: ConfigGroup["configurations"][number]) {
     senders[0].sensor?.differential ? " · DIFF" : " · Plain entry");
 }
 
+/** Spec 14 §5.4 (v0.32): what the change did, not that something was saved. */
+function said(outcome?: ConfigOutcome) {
+  switch (outcome?.result) {
+    case "already_present": return "This export is already imported. Its export time was not changed. To set it, use Save time on that export.";
+    case "unchanged": return "Nothing changed.";
+    case "added": return "Configuration added. Recording assessments refreshed.";
+    case "set_aside": return `The damaged file was kept as ${outcome.filename}. This workspace has no SkyView configuration now; add one from an export.`;
+    default: return "Configuration saved. Recording assessments refreshed.";
+  }
+}
+
+const when = (utcTime?: string) => (utcTime ? new Date(utcTime).toLocaleString() : "no time");
+/** The file can't be used: the engine's own words, and its code. */
+const blockedBy = (e: unknown) => {
+  const { code, message } = (e ?? {}) as { code?: string; message?: string };
+  return code === "CONFIG_DAMAGED" || code === "CONFIG_UNSUPPORTED" ? { code, message: message ?? "" } : null;
+};
+
 export function SkyViewConfiguration() {
   const [view, setView] = useState<ConfigView>();
   const [index, setIndex] = useState(0);
@@ -39,14 +58,32 @@ export function SkyViewConfiguration() {
   const [selected, setSelected] = useState<string[]>([]);
   const [choice, setChoice] = useState("");
   const [message, setMessage] = useState("");
+  const [blocked, setBlocked] = useState<{ code: string; message: string } | null>(null);
   useEffect(() => {
     let live = true;
     if (client.aircraftConfig) client.aircraftConfig().then(v => { if (live) setView(v); })
-      .catch(() => { if (live) setError("Could not load SkyView configuration."); });
+      .catch(e => { if (live) { setBlocked(blockedBy(e)); setError("Could not load SkyView configuration."); } });
     return () => { live = false; };
   }, []);
+  async function setAside() {
+    if (busy || !window.confirm("Set the damaged file aside and start again? The file is kept in the workspace. Its assignments leave the Journal.")) return;
+    setBusy(true); setError("");
+    try {
+      const result = await client.aircraftConfig({ action: "set_aside" });
+      setBlocked(null); setView(result); setIndex(0); setMessage(said(result.outcome));
+    } catch (e) {
+      setBlocked(blockedBy(e) ?? blocked);
+      setError(e instanceof Error ? e.message : "Could not set the file aside.");
+    } finally { setBusy(false); }
+  }
+  if (blocked) return <section style={panel} data-testid="skyview-blocked">
+    <h3 style={{ marginTop: 0 }}>SkyView configuration</h3>
+    <p role="alert">{blocked.message}</p>
+    {error && error !== blocked.message && !error.startsWith("Could not load") && <p role="alert">{error}</p>}
+    {blocked.code === "CONFIG_DAMAGED" && <button disabled={busy} onClick={() => void setAside()}>Set aside and start again…</button>}
+  </section>;
   const group = view?.groups[index];
-  if (!group) return error ? <p role="alert">{error}</p> : null;
+  if (!group) return error || message ? <p role={error ? "alert" : "status"}>{error || message}</p> : null;
   const defs = group.configurations;
   const byKey = (key: string) => defs.find(d => d.config_id === key);
   const observations = [...group.observations].sort((a, b) =>
@@ -66,13 +103,21 @@ export function SkyViewConfiguration() {
       const result = await client.aircraftConfig({ ...params, aircraft_idents: group.aircraft_idents }, uploads);
       setView(result);
       setIndex(Math.max(0, result.groups.findIndex(g => JSON.stringify(g.aircraft_idents) === JSON.stringify(group.aircraft_idents))));
-      setSelected([]); setChoice(""); setMessage("Configuration saved. Recording assessments refreshed.");
+      setSelected([]); setChoice(""); setMessage(said(result.outcome));
     } catch (e) {
+      setBlocked(blockedBy(e));
       setError(e instanceof Error ? e.message : "Could not update configuration.");
     } finally { setBusy(false); }
   }
 
-  return <section style={{ padding: 16, marginBottom: 16, fontSize: 13, borderRadius: 10, background: "var(--panel)", border: "1px solid var(--border)" }}>
+  // Spec 14 §5.4 (v0.32): what isn't settled, each with its own action.
+  const detached = view?.held?.detached ?? [];
+  const disputes = (view?.held?.time_disputes ?? []).filter(t => JSON.stringify(t.group) === JSON.stringify(group.aircraft_idents));
+  const assignedTo = (id: string) => [...new Set(group.assignments.filter(a => a.flight_ids.includes(id)).map(a => a.config_id))];
+  const twice = group.recordings.filter(r => assignedTo(r.flight_id).length > 1);
+  const aircraft = group.aircraft_idents.join(", ") || "this aircraft";
+
+  return <section style={panel}>
     <h3 style={{ marginTop: 0 }}>SkyView configuration</h3>
     <p>Choose USER_CONFIG.dfg and SENSOR_CONFIG.sfg from one export. Only engine and sensor settings are kept. Times use {zone}.</p>
     {error && <p role="alert">{error}</p>}
@@ -91,6 +136,24 @@ export function SkyViewConfiguration() {
         <button type="submit">Add configuration…</button>
       </form>
       {group.recordings.some(r => !r.pressure) && <p>Run Sync to refresh older recordings before assigning them.</p>}
+      {detached.length + disputes.length + twice.length > 0 && <div data-testid="held-configuration" style={{ borderLeft: "3px solid var(--severity-warning)", paddingLeft: 12, marginBlock: 12 }}>
+        <strong>To settle</strong>
+        <p style={{ marginBlock: 4 }}>Nothing here counts for a recording until you decide.</p>
+        {detached.map(d => <div key={d.detached_id} style={rowStyle}>
+          <span>Exports not attributed to an aircraft since the aliases changed: {d.observations.length} from {d.detached_from.join(", ")} ({d.observations.map(o => when(o.exported_at)).join("; ")})</span>
+          <button onClick={() => void change({ action: "attach", detached_id: d.detached_id })}>Attach to {aircraft}</button>
+          <button onClick={() => { if (window.confirm("Remove these exports?")) void change({ action: "remove_detached", detached_id: d.detached_id }); }}>Remove</button>
+        </div>)}
+        {disputes.map(t => <div key={t.observation_id} style={rowStyle}>
+          <span>This export was recorded with two times ({t.config_id.slice(0, 10)}). Which is right?</span>
+          {t.candidates.map(c => <button key={c.exported_at} onClick={() => void change({ action: "resolve_time", observation_id: t.observation_id, exported_at: c.exported_at })}>{when(c.exported_at)}</button>)}
+        </div>)}
+        {twice.map(r => <div key={r.flight_id} style={rowStyle}>
+          <span>{r.date.replace("T", " ")} · {r.flight_id.slice(0, 8)} is assigned to two configurations.</span>
+          {assignedTo(r.flight_id).map(key => <button key={key} onClick={() => void change({ action: "assign", config_id: key, flight_ids: [r.flight_id] })}>Use {byKey(key) ? label(byKey(key)!) : key.slice(0, 10)}</button>)}
+          <button onClick={() => void change({ action: "assign", flight_ids: [r.flight_id] })}>Reset to automatic</button>
+        </div>)}
+      </div>}
       {defs.map(def => <details key={def.config_id} style={{ paddingBlock: 6 }}>
         <summary>{label(def)} · {def.assignments.length} inputs {def.problems.join(" · ")}</summary>
         {label(def).endsWith("Plain entry") && group.recordings.some(r => r.pressure?.requires_manifold) &&

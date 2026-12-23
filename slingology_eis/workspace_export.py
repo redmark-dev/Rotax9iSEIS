@@ -22,6 +22,7 @@ from __future__ import annotations
 import copy
 import csv
 import fnmatch
+import hashlib
 import io
 import json
 import re
@@ -33,6 +34,7 @@ from pathlib import Path
 from typing import Callable, Any, Optional
 
 from . import __version__
+from . import aircraft_config as _aircraft_config
 from . import exclusions as _exclusions
 from . import workspace as ws
 from .log_sources import DISK, LogUnavailable, areading, reading, run_now
@@ -58,6 +60,7 @@ IMPORT_RECORD = "import.json"
 #   retired   no longer read (left on disk)
 DOCUMENTS: list[tuple[str, str, str]] = [
     ("aircraft_config.json", "carried", "SkyView sensor definitions, observations and assignments"),
+    ("aircraft_config.damaged-*.json", "local", "A damaged configuration the pilot set aside (Spec 19 §4.1)"),
     ("settings.json", "carried", "Workspace settings: engine profile, aircraft aliases; device-specific fields dropped"),
     ("fleet/selection.json", "carried", "Reference & Models settings, reference exclusions, pins"),
     ("fleet/shift_history.json", "carried", "Reference history (Spec 12)"),
@@ -153,7 +156,7 @@ def classify_workspace(ws_dir: Path) -> list[dict]:
     for one the table doesn't cover."""
     out, unknown = [], []
     for p in sorted(ws_dir.rglob("*")):
-        if not p.is_file() or p.name in _IGNORED_NAMES:
+        if not p.is_file() or p.name in _IGNORED_NAMES or ws.is_temporary(p.name):
             continue
         rel = p.relative_to(ws_dir).as_posix()
         hit = classify(rel)
@@ -165,6 +168,19 @@ def classify_workspace(ws_dir: Path) -> list[dict]:
         raise ExportError("The workspace holds documents the export doesn't know how to treat: "
                           + ", ".join(unknown) + ". This is a defect; nothing was exported.")
     return out
+
+
+def damaged_documents(ws_dir: Path, state=None) -> dict[str, dict]:
+    """Spec 02 §7 (v0.34): a document that can't be read as what it should
+    be. It isn't parsed or repaired: a full export carries its bytes as they
+    are and says so here."""
+    state = state or _aircraft_config.config_state(ws_dir)
+    if state.kind != "damaged":
+        return {}
+    if not isinstance(state.data, bytes):
+        return {_aircraft_config.DOCUMENT: {"reason": state.reason, "carried": False}}
+    return {_aircraft_config.DOCUMENT: {"reason": state.reason, "sha256": hashlib.sha256(state.data).hexdigest(),
+                                        "bytes": len(state.data)}}
 
 
 def _safe_name(name: str) -> str:
@@ -479,8 +495,16 @@ async def export_workspace_async(ws_dir: Path, out_dir: Path, include_logs: bool
 
     # Carried documents, as stored.
     docs: dict[str, Any] = {}
+    config = _aircraft_config.config_state(ws_dir)
+    if isinstance(config.data, bytes) and not anonymise:   # aircraft groups carry original identifiers
+        docs[_aircraft_config.DOCUMENT] = config.data if config.kind == "damaged" else json.loads(config.data)
+    damaged = {} if anonymise else damaged_documents(ws_dir, config)
+    if damaged:
+        notes.append("The SkyView configuration file is damaged. " + (
+            "It is included exactly as it is." if _aircraft_config.DOCUMENT in docs else
+            "It can't be opened, so it isn't included."))
     for d in documents:
-        if d["class"] == "carried" and d["path"] not in ("settings.json", "exclusions.json"):
+        if d["class"] == "carried" and d["path"] not in ("settings.json", "exclusions.json", _aircraft_config.DOCUMENT):
             docs[d["path"]] = (ws_dir / d["path"]).read_bytes() if _is_raw(d["path"]) else _read_json(ws_dir / d["path"])
     if isinstance(docs.get("pins.json"), dict):   # Spec 16 D16: flights by fingerprint (S5)
         from .investigations import pins as _pins
@@ -559,7 +583,6 @@ async def export_workspace_async(ws_dir: Path, out_dir: Path, include_logs: bool
                      for a in admission if a["source_key"] in key_map]
         docs = {k: _remap(v, ids, name_map) for k, v in docs.items()}
         docs["settings.json"]["aircraft_aliases"] = []
-        docs.pop("aircraft_config.json", None)  # aircraft groups carry original identifiers
         notes.append("Anonymised: tail number and system ID → pseudonym; GPS position, nav and radio columns "
                      "blanked; file names neutral; flight ids recomputed. Dates, times, engine hours and your "
                      "own text are unchanged.")
@@ -582,6 +605,7 @@ async def export_workspace_async(ws_dir: Path, out_dir: Path, include_logs: bool
         "manifest": entries,
         "admission": admission,
         "summary": _summary(docs),
+        **({"damaged_documents": damaged} if damaged else {}),
     }
 
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -676,14 +700,23 @@ def _parse_eisworkspace(data: bytes, label: str) -> tuple[dict, dict]:
         with zipfile.ZipFile(io.BytesIO(data)) as z:
             names = z.namelist()
             workspace = json.loads(z.read("workspace.json"))
-            documents = {n: (z.read(n) if _is_raw(n) else json.loads(z.read(n))) for n in names
-                         if n != "workspace.json" and (n.endswith((".json", ".ipynb")) or _is_raw(n))}
+            # The SkyView configuration stays bytes: what is wrong with it is a
+            # state of the new workspace, never a reason to repair or refuse it.
+            documents = {n: (z.read(n) if _is_raw(n) or n == _aircraft_config.DOCUMENT else json.loads(z.read(n)))
+                         for n in names if n != "workspace.json" and (n.endswith((".json", ".ipynb")) or _is_raw(n))}
     except (zipfile.BadZipFile, KeyError, ValueError) as e:
         raise ImportRefused(f"{label} isn't a workspace export ({e}).") from e
     if workspace.get("format") != FORMAT:
         raise ImportRefused(f"{label} isn't a workspace export.")
     if int(workspace.get("format_version", 0)) > FORMAT_VERSION:
         raise ImportRefused("This export was written by a newer app. Update the app to import it.")
+    listed = workspace.get("damaged_documents") or {}
+    said = listed.get(_aircraft_config.DOCUMENT) if isinstance(listed, dict) else None
+    if isinstance(said, dict) and said.get("carried") is not False:
+        data = documents.get(_aircraft_config.DOCUMENT)
+        if data is None or hashlib.sha256(data).hexdigest() != said.get("sha256"):
+            raise ImportRefused(f"{label} was changed after it was exported (its SkyView configuration doesn't match). "
+                                "Nothing was imported.")
     return workspace, documents
 
 
@@ -832,10 +865,17 @@ def import_workspace(registry_path: Path, workspaces_root: Path, contents: Expor
             target.write_bytes(obj)
         else:
             target.write_text(json.dumps(obj, indent=2))
+    try:
+        # Reconciled with the aliases just imported (Spec 19 §4), if it can be.
+        _aircraft_config.persist(ws_dir)
+    except (_aircraft_config.ConfigBusy, OSError):
+        pass                                   # readers reconcile; the first Sync stores it
+    damaged = damaged_documents(ws_dir)
     record = {
         "imported_at": _now(), "provenance": prov,
         "manifest": contents.workspace.get("manifest", []),
         "admission": contents.workspace.get("admission", []),
+        **({"damaged_documents": damaged} if damaged else {}),
     }
     (ws_dir / IMPORT_RECORD).write_text(json.dumps(record, indent=2))
     if contents.zip_path is not None and contents.log_members:

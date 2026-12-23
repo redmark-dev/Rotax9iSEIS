@@ -1,7 +1,7 @@
 # Spec 19 — Aircraft Configuration and Sensor Resolution
 
 **Project:** SlingologyEIS web platform
-**Status:** v0.8 — implementation candidate, engine 1.3.8. Issue #7.
+**Status:** v0.9 — configuration integrity, engine 1.3.10, build `1.3.10-config2`. Issue #32. v0.8: engine 1.3.8, issue #7.
 **Builds on:** Spec 01 (§6.4 channel registry, §6.5 log sources, §8.2 missingness), Spec 02 (§6
 workspace documents, §7 export), Spec 14 (§5 Settings, §6 Journal).
 **Evidence:** read-only inventory of one SkyView installation's exports (EIS-Engineering
@@ -11,6 +11,7 @@ workspace documents, §7 export), Spec 14 (§5 Settings, §6 Journal).
 
 | Rev | Change |
 |---|---|
+| 0.9 | **Configuration integrity** (issue #32; CR-003, CR-005, CR-006, CR-011 of the 2026-12-22 review; design D3 with its amendment, EIS-Engineering `199e583`; Owner, 2026-12-23). §4: groups owned by the aliases, reconciled when they change (re-key, merge, split); unresolved evidence held where it can't qualify; stable assignment and detached-record ids; Reset by id. New §4.1: the configuration's state (absent, valid, damaged, unsupported) and the effective assessment every reader sees. New §4.2: removing recordings is disabled on every host. §3: a duplicate import is reported. §8: acceptance 13–19. §8.1: explicit validation. No change to parsing, `config_id`, undisputed bracketing, FUEL-1, values or limits; engine version unchanged. |
 | 0.8 | **Astra r2** (I007 follow-up CF-006, CF-007, CF-008 and the id-privacy note, 2026-12-17). `config_id` covers everything that decides resolution (calibration present, blocking problems, sensor function, allow-listed name, normalised `differential`); `differential` defined once (absent in a library entry = 0; anything but 0/1 unresolved); a tie of different configurations is a barrier to bracketing, not dropped; sensor ids kept only when on the app's list of Dynon library ids, else as a digest. |
 | 0.7 | **Fourth review** (Claude I007-CL3-001…006, Gemini R5-01/02, 2026-12-17). Exception to principle 2 stated (the warning replaces today's info diagnostic, with or without a configuration); warnings SkyView-only; profile field defined in Spec 01 §6.3 with OM citation; *Plain entry* never qualified and shown as such on fuel-pressure results; library `name` allow-listed; accepted risk of the MAP precondition recorded; implementation of §5 gated on the Dynon recording-time and identity fixes. |
 | 0.6 | **Fuel-pressure reference warnings** (owner, 2026-12-17). Required on Rotax iS profiles, absent elsewhere (UL Power), not silenceable by limit filters. §6.3: a warning when the data shows fuel pressure was not logged relative to manifold pressure (with or without a configuration), and when the configuration's fuel sender uses the plain entry. Values unchanged. |
@@ -141,15 +142,105 @@ Problems are codes. A test seeds marker text into labels, unknown ids, the same 
 both files, ignored settings and malformed blocks and checks that none appears in stored records, diagnostics or an anonymised
 workspace export.
 
+**Re-importing (v0.9).** An export already present (same `observation_id`) changes nothing, and the
+result says so (`outcome.result = "already_present"`). A time sent with it is not applied; the page
+points to *Save time*.
+
 ## 4. Where it lives
 
 Per workspace (Spec 02 §6.9, `aircraft_config.json`): the list of configurations and the
-applicability evidence (§5). A workspace's recordings are one aircraft in practice; a mixed
-workspace (Spec 02 §5.6) keeps one list per `aircraft_ident` group; the files carry no aircraft
-identity, so the import asks which group when there is more than one. Configurations travel with
-a workspace export (Spec 02 §7); they hold no free text (§3), and the privacy test checks it.
+applicability evidence (§5). Configurations travel with a workspace export (Spec 02 §7); they
+hold no free text (§3), and the privacy test checks it. The original files are not stored.
 
-The original files are not stored.
+**Groups (v0.9).** Each **aircraft group** is the set of `aircraft_ident` values the pilot
+confirmed as one aircraft (`aircraft_aliases`, Spec 02 §5.6, closed under shared members), or one
+ident. Every recording belongs to exactly one group, matched by equality. The files carry no
+aircraft identity, so an import names its group when there is more than one.
+
+**Reconciliation (v0.9).** When the aliases differ from those the document was last reconciled
+against:
+- a group whose members changed is **re-keyed**;
+- groups that now describe one aircraft are **merged**: definitions and agreeing exports are
+  united, assignments are kept as they are, and an export recorded with different times becomes a
+  **time dispute**. An undated copy is no statement: the dated one is kept;
+- a group whose members are now separate aircraft is **split**: each pilot assignment stays with
+  its recordings and keeps the definition it names, while the exports are **detached**, because
+  they can't be attributed to one aircraft. A recording that isn't in the workspace goes with the
+  group whose members sort first.
+
+What an older version left behind (overlapping groups, assignments without an id, changed or
+missing barriers) is reconciled in the same way, not treated as damage. Readers apply it in memory
+at once and never write. A configuration change, an alias change, a workspace import and the end
+of a Sync store it; in the browser an alias change doesn't, because the browser stores one
+operation's files one by one (Spec 04 §9.2) and the configuration must not be stored before the
+aliases it follows from. A split naming recordings that aren't in the workspace is stored only by a
+configuration change: an import's logs may still be on their way.
+
+**Nothing unresolved can qualify (v0.9).** A detached export brackets nothing. A disputed export
+is a barrier (§5) at each of its times. A recording assigned to two configurations is
+*conflicting*. The pilot resolves each in Settings → Aircraft: *attach* a detached record to an
+aircraft, or *remove* it; choose the time of a disputed export; choose one configuration for a
+recording, or reset an assignment.
+
+A recording becomes usable (*bracketed* or *confirmed*) only through the pilot's statements: an
+alias (the aircraft's recorded exports then apply to its newly aliased tail, and the notice says
+how many recordings changed), an attach or an assignment. Conversion, a repeated read or reading
+an older version's write never makes one usable.
+
+**Identity (v0.9).** Every assignment has a stable id, which is its Journal reference (Spec 14
+§6.1); one stored without an id has the reference engines 1.3.8–1.3.10 give it. When a split
+divides an assignment, the group whose members sort first keeps the id; the others get ids derived
+from it, its date and its Journal note. Assignments are never combined. Every derived id is the
+same on every read and every host, whatever the order of the file.
+
+**Reset** removes the assignment with that id, whether or not its recordings are still here or
+still eligible.
+
+### 4.1 Configuration state and effective assessment (v0.9)
+
+The configuration is in exactly one state:
+
+| State | When |
+|---|---|
+| *absent* | No file |
+| *valid* | Version 1 or 2, and it passes the schema and the reference checks of Spec 02 §6.9 |
+| *damaged* | Unreadable, not JSON, or failing those checks. The reason names the rule and a path of schema keys, never a value or an unknown key |
+| *unsupported* | A version newer than this engine knows |
+
+The **effective assessment** of a SkyView recording is computed from its stored evidence
+(`header.skyview_pressure`) and the current state, from the file's exact bytes and the aliases. It
+is what every surface shows: the Flight page, Flights, Fleet and Trends counts, rule occurrences,
+Claude Desktop, notebooks, the Aircraft tab, and the import's offer. It is applied at the one place
+that decodes a stored analysis. The assessment stored with the analysis is a cache: it carries the
+`basis` it was computed from, a reader never relies on it, and it is brought up to date after any
+configuration or alias change and at Sync. `assessment_source` says how a reader came by what it
+shows (`stored`, `recomputed`, `config_damaged`, `config_unsupported`).
+
+While the state is *damaged* or *unsupported*, every SkyView assessment is *unknown · Unverified*
+with reason `config_damaged` or `config_unsupported`, and the plain-entry warning (§6.3) is not
+raised. Values, limits and events are unchanged.
+
+A damaged file is never treated as absent, never rewritten, and never parsed by an export. Sync,
+import, Fleet, Trends and Journal keep working; Journal keeps its aircraft-configuration entries.
+Settings → Aircraft shows the state and refuses changes. The pilot either **restores** the file,
+for example from a backup, and every recording follows it at once; or chooses **Set aside**, which
+renames it to `aircraft_config.damaged-<UTC>.json` without reading it, never over another file. The
+file is kept, its Journal entries are removed, and the workspace continues without a configuration.
+If the rename fails, the file is untouched and the message says so. An *unsupported* file is
+read-only and can't be set aside.
+
+### 4.2 Removing recordings is disabled (v0.9)
+
+No host removes a recording: not macOS, Linux, Windows or the browser. `remove_flight`,
+`remove_flights`, `remove_missing_flight` and `reclassify_flights` answer `UNSUPPORTED_IN_HOST`
+before the parameters or the workspace are read, `features.remove_recordings` is false, and the
+page doesn't offer it. A recording removed on another computer through Google Drive stays here,
+marked so, and isn't sent back (Spec 17 §9). Excluding a recording from comparisons and including
+it again work as before, and so does *Delete workspace*, which is not a recording removal.
+
+**Why.** Removing several documents and folders together, safely against interruption and against
+an older version of the app running at the same time, needs its own design and its own
+qualification on each system (issue #32, Part 2). Until then the app removes nothing.
 
 ## 5. Which recordings a configuration applies to
 
@@ -185,11 +276,11 @@ Importing a first configuration makes every recording before its first dated exp
 (so unverified, values as before) until the pilot assigns it; the Aircraft page says so (§7).
 
 A pilot assignment is a **frozen set** of recordings (`flight_id`s chosen in Settings, shown as a
-range): a recording added later between them is not included by assumption. A flight removed
-from the workspace drops out of the set; `flight_id`s are stable (Spec 02 §5.7).
+range): a recording added later between them is not included by assumption. `flight_id`s are
+stable (Spec 02 §5.7), and a recording that isn't in the workspace keeps its place in the set.
 
-Adding, removing or reassigning a configuration marks the affected flights stale (Spec 02 §8)
-and re-analyses them; flight identity (Spec 02 §5.7) does not change.
+Adding, removing or reassigning a configuration changes the effective assessment (§4.1) at once.
+No flight becomes stale or is re-analysed, and flight identity (Spec 02 §5.7) does not change.
 
 ## 6. Sensor resolution and configuration-dependent assessments
 
@@ -312,11 +403,11 @@ imports show nothing new.
    different when an assignment or its sensor definition changes.
 5. Observations: import A, A, B, B (also in reverse order, and after a workspace export and
    reopen) gives two definitions, four observations and the expected brackets. Re-importing one
-   export is a no-op. Equal `exported_at` with equal and with different `config_id`s follows §5.
+   export is a no-op, and the result says so (v0.9). Equal `exported_at` with equal and with different `config_id`s follows §5.
    A gauge rename alone gives the same `config_id`.
 6. Applicability: bracketed; before-only; after-only; change between neighbours; A, B, A; tied
    and missing `exported_at`; a recording spanning an export; a recording dated only by its file
-   name; pilot assignment (frozen set, and a flight removed from it) and conflict — each gives
+   name; pilot assignment (frozen set) and conflict — each gives
    the §5 state. A disputed tie (A at 0, A and B at 10, A at 30; recording at 15–20) is
    *unknown*, in both import orders; an equal-`config_id` tie collapses to one point.
 6a. A workspace without a configuration: every SkyView value and limit result identical to the
@@ -355,6 +446,35 @@ imports show nothing new.
    DIFF entry; (d) plain-entry recordings show *Plain entry* and DIFF recordings *Qualified*, with
    no *Conflicting* (inventory: no contradiction) and fuel-pressure values unchanged; (e) limit results are identical whatever the alarm setting.
 
+Cases 13–19 are v0.9 (issue #32); the rows behind them are EIS-Engineering
+`workstreams/issue-032/test-matrix.md`, parts A–D, F, G, I, M, V, H.
+
+13. **Ownership**: alias added after an assignment; between two configured aircraft (agreeing, one
+    export with two times, one recording with two configurations); alias removed (assignments follow
+    their recordings, exports detached, *attach* brings them back); transitive aliases; the overlap
+    left by v0.8; repeated reconciliation changes nothing. Ids are the same in any input order, on
+    every host, and after split–merge–split. No recording becomes usable except through an alias,
+    an attach or an assignment.
+14. **Reset** of an assignment whose recordings aren't here, became ineligible, or sit in a re-keyed
+    group; an unknown one is `NOT_FOUND`.
+15. **State**: truncated, empty, wrong type, wrong structure, string idents, missing definition,
+    altered definition, newer version. For each: every surface shows *Unverified* at once for a
+    recording stored as *Qualified*, stored bytes and measurements unchanged, and every operation
+    behaves as §4.1. Restoring the file, *Set aside* and an alias change are followed at once.
+16. **Removal**: the four operations are refused on every host, directly as well as from the page,
+    with not one byte of the workspace changed; a Drive pull keeps a recording removed elsewhere and
+    no push sends it back.
+17. **Duplicate import** with and without a time: the file is unchanged and the page says so; *Save
+    time* still sets the time.
+18. Every parameter error has its own message; an injected programming error is `INTERNAL_ERROR`.
+19. **Mixed versions**: a version 2 document as this version wrote it never makes a recording usable
+    in 1.3.10 that this version does not; one edited in 1.3.10 is restored on read without
+    qualifying unresolved evidence. Limits of 1.3.10, reproduced and not preventable from here:
+    (L1) a hand-made request can remove both barrier rows; (L2) an alias removed there doesn't split
+    its group; (L3) its stored assessments stay after damage or repair; each until this version next
+    reads the workspace; (L4) opening the Journal there drops the note of an assignment made or
+    re-keyed here; (L5) it still removes recordings.
+
 **Sequencing (§5).** Applicability needs the Dynon recording-time and recording-identity fixes
 (§5 prerequisites). Until they land, every recording in a workspace with a configuration is
 *unknown*; §5 is implemented after them.
@@ -363,7 +483,9 @@ imports show nothing new.
 
 The shared `aircraft_config` operation reads the active workspace. A change names the aircraft group and one action (`import`, `date`, `assign`, or `remove`). An empty configuration choice clears a frozen selection. The browser sends paired files through its upload registry. The server accepts the usual file envelope. Dates entered in Settings use the displayed local zone and are converted to UTC.
 
-A library entry can have several allowed names. Preserve the sorted set in the canonical assignment. Each SkyView analysis stores the inference, profile requirement and availability of readings under `header.skyview_pressure`. Configuration edits synchronously re-evaluate that assessment from the stored evidence, updating only affected analyses. No source-file reread is needed. Legacy analyses require Sync. Pressure occurrence labels and fleet totals are derived on read. An undated export alone cannot date a recording.
+A library entry can have several allowed names. Preserve the sorted set in the canonical assignment. Each SkyView analysis stores the inference, profile requirement and availability of readings under `header.skyview_pressure`. Configuration edits synchronously re-evaluate that assessment from the stored evidence, updating only affected analyses. No source-file reread is needed. Legacy analyses require Sync. Pressure occurrence labels and fleet totals are derived on read. An undated export alone cannot date a recording. (v0.9: the assessment is computed on read, §4.1; the actions gain `attach`, `remove_detached`, `resolve_time` and `set_aside`.)
+
+Changes are validated explicitly, and each failure has its own message. `BAD_PARAMS`, `NOT_FOUND`, `CONFIG_DAMAGED`, `CONFIG_UNSUPPORTED` and `BUSY` are the only codes the operation maps; anything else is internal. The result carries `outcome` and the held records with their ids.
 
 ## 9. Open questions
 

@@ -15,8 +15,20 @@ export function MixedAircraftNotice({ usingFixture }: { usingFixture: boolean })
   const [grouping, setGrouping] = useState(false);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [saving, setSaving] = useState(false);
+  // Spec 02 §5.6 (v0.34): what grouping or ungrouping did to the SkyView configuration.
+  const [changed, setChanged] = useState(0);
+  const changedLine = changed > 0 && (
+    <div role="status" style={{ marginTop: 6, color: "var(--text-secondary)" }}>
+      The SkyView configuration of {changed} recording{changed === 1 ? "" : "s"} changed. See Settings → Aircraft.{" "}
+      <button onClick={() => setChanged(0)} style={{ fontSize: 11, border: "none", background: "transparent", color: "var(--text-tertiary)", cursor: "pointer", padding: 0 }}>dismiss</button>
+    </div>
+  );
 
-  if (!summary || summary.idents.length <= 1) return null;
+  if (!summary || summary.idents.length <= 1) {
+    return changedLine
+      ? <div style={{ background: "var(--panel)", border: "1px solid var(--border)", borderRadius: 8, padding: "4px 14px 10px", marginBottom: 12, fontSize: 12 }}>{changedLine}</div>
+      : null;
+  }
 
   async function saveAliases(nextAliases: string[][]) {
     setSaving(true);
@@ -24,7 +36,7 @@ export function MixedAircraftNotice({ usingFixture }: { usingFixture: boolean })
       const client = getEngineClient();
       const current = usingFixture ? fixtureWorkspaceSettings : await client.getWorkspaceSettings();
       const settings: WorkspaceSettings = { ...current, aircraft_aliases: nextAliases };
-      if (!usingFixture) await client.saveWorkspaceSettings(settings);
+      if (!usingFixture) setChanged((await client.saveWorkspaceSettings(settings)).configuration_changes ?? 0);
       setRefreshKey((k) => k + 1);
     } finally {
       setSaving(false);
@@ -50,6 +62,7 @@ export function MixedAircraftNotice({ usingFixture }: { usingFixture: boolean })
         This workspace contains flights from {summary.idents.length} aircraft ({summary.idents.join(", ")}). Comparisons
         with your usual treat them as one aircraft. For per-aircraft results, use one workspace per aircraft.
       </div>
+      {changedLine}
       {summary.aliases.length > 0 && (
         <div style={{ marginTop: 6, color: "var(--text-tertiary)" }}>
           Grouped as the same aircraft:{" "}
