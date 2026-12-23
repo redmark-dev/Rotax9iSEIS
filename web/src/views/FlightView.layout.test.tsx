@@ -16,11 +16,12 @@ import rules from "../fixtures/insight-rules.json";
 };
 vi.mock("../components/ChannelTimeline", () => ({ ChannelTimeline: () => null }));
 
-const { applyCardRuleEdit, skyView } = vi.hoisted(() => ({ applyCardRuleEdit: vi.fn(), skyView: vi.fn() }));
+const { applyCardRuleEdit, skyView, laneCheck } = vi.hoisted(() => ({ applyCardRuleEdit: vi.fn(), skyView: vi.fn(), laneCheck: vi.fn() }));
 
 vi.mock("../lib/engineClient", () => {
   const overrides: Record<string, unknown> = {
-    getFlight: async () => ({ flight_analysis: skyView() ?? eventsFlight, insight_set: eventsInsights, reference_state: { excluded: false }, reference_changes: [] }),
+    getFlight: async () => ({ flight_analysis: skyView() ?? eventsFlight, insight_set: laneCheck() ? skyViewInsights() : eventsInsights,
+      lane_check: laneCheck(), reference_state: { excluded: false }, reference_changes: [] }),
     getChannelRegistry: async () => ({ channels: [], slot_groups: [], max_chart_slots: 6 }),
     getChartPresets: async () => ({ presets: [] }),
     getAppSettings: async () => ({}),
@@ -38,6 +39,14 @@ vi.mock("../lib/engineClient", () => {
 });
 
 import { FlightView } from "./FlightView";
+
+// The engine builds the engine_ecu_inflight line on read (Spec 01 §8.5 v0.45);
+// the page shows it as given.
+function skyViewInsights() {
+  return { ...eventsInsights, topics: eventsInsights.topics.map((t) => t.topic_id === "engine_ecu_inflight"
+    ? { ...t, analysis: { ...t.analysis, text: "This log doesn't record ENGINE ECU alerts, so in-flight ECU alerts can't be assessed. Lane check: both lanes." } }
+    : t) };
+}
 
 function renderFlight() {
   render(
@@ -122,7 +131,9 @@ describe("Flight view layout (v0.16)", () => {
   });
 });
 
-it("shows the SkyView card in Analysis and suppresses the stored CAS fallback", async () => {
+it("shows the SkyView card in Analysis with the engine's lane-check wording", async () => {
+  laneCheck.mockReturnValue({ source: "skyview_device_status", rule: "v0.45", outcome: "both", reason: null,
+    mutual_loss: false, unconfirmed: false, ecu_alerts_recorded: false, text: "both lanes" });
   skyView.mockReturnValue({ ...eventsFlight, lane_check_evidence: {
     source: "skyview_device_status", outcome: "both", recording_interval_s: 1,
     intervals: ["A", "B"].map((lane, i) => ({ lane_off: lane, reported_by: i ? "A" : "B",
@@ -138,9 +149,12 @@ it("shows the SkyView card in Analysis and suppresses the stored CAS fallback", 
     expect(card.textContent).toContain("Outside run-up RPM band");
     expect(card.textContent).toContain("+00:12");
     expect(document.body.textContent).not.toContain("Lane check: not detected");
-    expect(document.body.textContent).toContain("SkyView does not record CAS alerts");
+    expect(document.body.textContent).toContain("This log doesn't record ENGINE ECU alerts");
+    expect(document.body.textContent).not.toContain("No ENGINE ECU alerts");
+    expect(document.body.textContent).not.toContain("✓");
     expect(screen.getByTestId("flight-main").firstElementChild?.id).toBe("timeline");
   } finally {
     skyView.mockReset();
+    laneCheck.mockReset();
   }
 });

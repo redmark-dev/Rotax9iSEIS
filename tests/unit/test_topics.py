@@ -296,11 +296,13 @@ def test_limit_exceedances_present():
     assert result["insights"] == [{"trigger": "threshold", "text": "⚠ RPM above 5800 for 10s"}]
 
 
-def test_engine_ecu_inflight_lane_check_both_reads_with_tick():
-    """Spec 01 v0.22: displayed as both lanes ✓ / one lane only / not detected."""
+def test_engine_ecu_inflight_lane_check_both_has_no_tick():
+    """Spec 01 §8.5 v0.45 (issue #31): both lanes / one lane / no check found —
+    detected evidence, never a tick or a pass."""
     result = topics.engine_ecu_inflight(
         [{"classification": "LANE_CHECK"}, {"classification": "LANE_CHECK"}], lane_check="both")
-    assert result["analysis"].endswith("Lane check: both lanes ✓.")
+    assert result["analysis"].endswith("Lane check: both lanes.")
+    assert "✓" not in result["analysis"]
 
 
 def test_engine_ecu_inflight_counts_by_class_blips_and_lane_check():
@@ -313,14 +315,26 @@ def test_engine_ecu_inflight_counts_by_class_blips_and_lane_check():
     ], sub_threshold_blips=1, lane_check="single")
     assert result == {"analysis": (
         "ENGINE ECU: 2 at start · 1 in the lane check · 1 on the ground with the engine running · "
-        "1 at shutdown · 1 brief blip not counted. Lane check: one lane only."
+        "1 at shutdown · 1 brief blip not counted. Lane check: one lane."
     )}
 
 
 def test_engine_ecu_inflight_no_runs():
     assert topics.engine_ecu_inflight([]) == {
-        "analysis": "No ENGINE ECU alerts this flight. Lane check: not detected."
+        "analysis": "No ENGINE ECU alerts this flight. Lane check: no check found."
     }
+
+
+def test_engine_ecu_inflight_alerts_not_recorded_never_reads_as_none():
+    """Spec 01 §8.5 v0.45: a log with no CAS alert channel says its ENGINE ECU
+    alerts are not recorded; the lane part comes from the SkyView evidence."""
+    from slingology_eis.lane_check import summarize
+    ev = {"source": "skyview_device_status", "outcome": "one", "recording_interval_s": 1, "intervals": [],
+          "mutual_loss": [], "unconfirmed": []}
+    result = topics.engine_ecu_inflight([], summary=summarize(ev, "none", False))
+    assert result == {"analysis": (
+        "This log doesn't record ENGINE ECU alerts, so in-flight ECU alerts can't be assessed. Lane check: one lane.")}
+    assert "No ENGINE ECU alerts" not in result["analysis"]
 
 
 def test_cas_event_phrase_names_class_and_reason():

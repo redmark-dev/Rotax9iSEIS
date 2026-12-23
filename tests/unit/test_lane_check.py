@@ -6,7 +6,9 @@ from pathlib import Path
 import jsonschema
 import pytest
 
-from slingology_eis.lane_check import detect
+from slingology_eis.lane_check import detect, summarize, summary_for, view
+from slingology_eis.topics import ECU_ALERTS_NOT_RECORDED
+from slingology_eis.investigations import mcp_tools as T
 from slingology_eis.loader import DEVICE_WORDS, dynon_lane_rows
 from slingology_eis.limits import load_engine_config
 from .test_dynon_loader import NAME, COLS, _csv, _flight, _analysed, _session
@@ -74,6 +76,10 @@ def test_unknown(word):
     assert detect(*dynon_lane_rows(data, NAME), load_engine_config("912iS"), 60)["reason"] == "status_unavailable"
 
 
+def _topic_line(insight_set):
+    return next(t for t in insight_set["topics"] if t["topic_id"] == "engine_ecu_inflight")["analysis"]["text"]
+
+
 def test_transport(registry_server):
     def call(op, **params):
         reply = rpc(registry_server, op, params)
@@ -87,7 +93,19 @@ def test_transport(registry_server):
     jsonschema.validate(fa.to_dict(), json.loads(schema.read_text()))
     call("create_workspace", name="Synthetic", engine_model="912iS")
     fid = call("import_files", files=[dict(filename=NAME, content_base64=base64.b64encode(data).decode())])["results"][0]["flight_id"]
-    assert call("get_flight", flight_id=fid)["flight_analysis"]["lane_check_evidence"] == fa.lane_check_evidence
+    got = call("get_flight", flight_id=fid)
+    assert got["flight_analysis"]["lane_check_evidence"] == fa.lane_check_evidence
+    # Spec 01 §7 / §8.5 v0.45 (issue #31): one summary, the same in every host,
+    # and the topic line, the MCP flight tool and the ECU result read it.
+    lane = got["lane_check"]
+    assert lane == summarize(fa.lane_check_evidence, fa.ecu_lane_check, False)
+    assert lane["source"] == "skyview_device_status" and lane["ecu_alerts_recorded"] is False
+    line = _topic_line(got["insight_set"])
+    assert line == f"{ECU_ALERTS_NOT_RECORDED} Lane check: {lane['text']}."
+    assert T.shape_flight({}, got)["lane_check"]["text"] == lane["text"]
+    ecu = call("analyze_ecu_workspace")
+    jsonschema.validate(ecu, json.loads(Path("contract/schema/ecu_analysis.schema.json").read_text()))
+    assert [f["lane_check_summary"] for f in ecu["flights"]] == [lane]
     for key, bad in (("start_s", False), ("end_s", True), ("offset", True), ("offset", 0.5)):
         params = dict(flight_id=fid, start_s=0, end_s=400, offset=0)
         params[key] = bad
@@ -155,3 +173,83 @@ def test_runup_roll_before_lane_checks(depart):
         assert clear.lane_check_evidence["outcome"] == "none"
     else:
         assert clear.lane_check_evidence["reason"] == "no_takeoff"
+
+
+# ── Spec 01 §8.5 / §8.6.1 v0.45 (issue #31, CR-004): one summary ─────────────
+
+_EV = {"source": "skyview_device_status", "recording_interval_s": 1}
+
+
+def _iv(lane, start, dur=5):
+    return {"lane_off": lane, "reported_by": "B" if lane == "A" else "A", "start_utc": None,
+            "elapsed_s": start, "duration_s": dur, "rows": dur, "rpm_median": 3450, "in_runup_band": False}
+
+
+@pytest.mark.parametrize("ev,cas,recorded,want", [
+    # current-rule evidence
+    ({**_EV, "outcome": "both", "intervals": [], "mutual_loss": [], "unconfirmed": []}, None, False,
+     ("skyview_device_status", "v0.45", "both", None, False, False, "both lanes")),
+    ({**_EV, "outcome": "one", "intervals": [], "mutual_loss": [{}], "unconfirmed": [{}]}, None, False,
+     ("skyview_device_status", "v0.45", "one", None, True, True,
+      "one lane · also loss of data between lanes · also flags with the other lane's status missing")),
+    ({**_EV, "outcome": "unable_to_assess", "reason": "simultaneous_loss", "intervals": [], "mutual_loss": [{}],
+      "unconfirmed": []}, None, False,
+     ("skyview_device_status", "v0.45", "unable_to_assess", "simultaneous_loss", True, False,
+      "can't tell — simultaneous loss between lanes · also loss of data between lanes")),
+    ({**_EV, "outcome": "none", "intervals": [], "mutual_loss": [], "unconfirmed": []}, "both", True,
+     ("skyview_device_status", "v0.45", "none", None, False, False, "no check found")),
+    # legacy evidence (no mutual_loss key): null, never false, and a re-analysis note
+    ({**_EV, "outcome": "both", "intervals": [_iv("A", 10), _iv("B", 30)]}, None, False,
+     ("skyview_device_status", "legacy", "both", None, None, None,
+      "both lanes (assessed by an earlier version — re-analyse to apply the current rule)")),
+    ({**_EV, "outcome": "unable_to_assess", "reason": "coarse_sampling", "intervals": []}, None, False,
+     ("skyview_device_status", "legacy", "unable_to_assess", "coarse_sampling", None, None,
+      "can't tell — sampling too coarse (assessed by an earlier version — re-analyse to apply the current rule)")),
+    # legacy both on shared rows: every A interval overlaps every B interval
+    ({**_EV, "outcome": "both", "intervals": [_iv("A", 10), _iv("B", 12)]}, None, False,
+     ("skyview_device_status", "legacy", "unable_to_assess", "legacy_needs_reanalysis", None, None,
+      "can't tell — assessed by an earlier version — re-analyse")),
+    # CAS sources
+    (None, "both", True, ("cas", None, "both", None, None, None, "both lanes")),
+    (None, "single", True, ("cas", None, "one", None, None, None, "one lane")),
+    (None, "none", True, ("cas", None, "none", None, None, None, "no check found")),
+    # neither: no CAS channel and no evidence
+    (None, "none", False, (None, None, None, None, None, None, "—")),
+])
+def test_summary(ev, cas, recorded, want):
+    s = summarize(ev, cas, recorded)
+    assert tuple(s[k] for k in ("source", "rule", "outcome", "reason", "mutual_loss", "unconfirmed", "text")) == want
+    assert s["ecu_alerts_recorded"] is recorded
+    assert "✓" not in s["text"] and "pass" not in s["text"]
+
+
+def test_every_surface_says_the_same(tmp_path, capsys):
+    """Spec 01 §8.5 v0.45: the summary, the topic line, get_flight, the MCP
+    flight tool, eis.flight_info and the CLI ecu output carry one wording."""
+    from slingology_eis import cli, workspace as ws
+    from slingology_eis.investigations.bench_namespace import Workspace
+    from slingology_eis.operations import analyze_ecu, evaluate_insights
+    from slingology_eis.host import _default_rules
+    from slingology_eis.operations import FleetAnalysis
+    fa = _analysed(recording({2: "B", 8: "A"}, flight=True))
+    lane = summary_for(fa)
+    # Engine 1.3.9 evidence carries no mutual_loss: presented as legacy until 1.3.10.
+    assert lane["text"] == "both lanes (assessed by an earlier version — re-analyse to apply the current rule)"
+    ws_dir = tmp_path / "ws"
+    ws_dir.mkdir()
+    ws.save_flight_analysis(ws_dir, fa)
+    info = Workspace({"ws_dir": str(ws_dir), "files_dir": str(tmp_path)}).flight_info(fa.flight_id)["lane_check"]
+    assert info == view(fa)
+    got = {"flight_analysis": fa.to_dict(), "lane_check": lane}
+    mcp = T.shape_flight({}, got)["lane_check"]
+    assert {k: v for k, v in mcp.items() if k not in ("intervals",)} == \
+        {k: v for k, v in info.items() if k not in ("intervals",)}
+    assert [{k: v for k, v in x.items() if k != "when"} for x in mcp["intervals"]] == info["intervals"]
+    assert analyze_ecu([fa]).to_dict()["flights"][0]["lane_check_summary"] == lane
+    iset = evaluate_insights(fa, FleetAnalysis(fleet_key="t", flight_ids=[fa.flight_id]), _default_rules()).to_dict()
+    assert _topic_line(iset) == f"{ECU_ALERTS_NOT_RECORDED} Lane check: {lane['text']}."
+    log = tmp_path / NAME
+    log.write_bytes(recording({2: "B", 8: "A"}, flight=True))
+    capsys.readouterr()
+    assert cli.main(["ecu", "--engine", "912iS", "--logs", str(tmp_path), str(log)]) == 0
+    assert f"lane check  flight={fa.flight_id}  {lane['text']}" in capsys.readouterr().out

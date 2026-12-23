@@ -2,6 +2,12 @@ import { render, screen, fireEvent } from "@testing-library/react";
 import { it, expect, vi } from "vitest";
 import { EngineRpcError } from "../lib/engineClient";
 import { LaneEvidencePanel, LaneSamplesPanel } from "./LaneEvidencePanel";
+import type { LaneCheckSummary } from "../types/contract";
+
+// The card's wording is the engine's summary (get_flight.lane_check, Spec 01 §8.6.1 v0.45).
+const summary = (outcome: LaneCheckSummary["outcome"], text: string, reason: string | null = null): LaneCheckSummary => ({
+  source: "skyview_device_status", rule: "v0.45", outcome, reason, mutual_loss: false, unconfirmed: false,
+  ecu_alerts_recorded: false, text });
 
 it("identifies the reporter and retrieves native samples for the selected window", async () => {
   const select = vi.fn();
@@ -11,7 +17,7 @@ it("identifies the reporter and retrieves native samples for the selected window
   const evidence = { source: "skyview_device_status" as const, outcome: "one" as const, recording_interval_s: .25,
     intervals: [{ lane_off: "A" as const, reported_by: "B" as const, start_utc: "2026-01-01T13:12:31.25Z",
       elapsed_s: 12.25, duration_s: .25, rows: 1, rpm_median: 3507.8, in_runup_band: true }] };
-  const { rerender } = render(<LaneEvidencePanel evidence={evidence} select={select} openWindow={vi.fn()}
+  const { rerender } = render(<LaneEvidencePanel evidence={evidence} summary={summary("one", "one lane")} select={select} openWindow={vi.fn()}
     startLocal="2026-01-01 08:12:19" tz="EST" />);
   expect(screen.getByText("08:12:31 EST · ~0.25 s · 3,508 RPM")).toBeTruthy();
   expect(screen.getByText("One lane detected.")).toBeTruthy();
@@ -37,13 +43,14 @@ it("keeps missing evidence distinct from incomplete coverage", () => {
   const openWindow = vi.fn();
   const evidence = { source: "skyview_device_status" as const, recording_interval_s: 1, intervals: [] };
   const { rerender } = render(<LaneEvidencePanel select={vi.fn()} openWindow={openWindow}
-    evidence={{ ...evidence, outcome: "none" }} />);
+    evidence={{ ...evidence, outcome: "none" }} summary={summary("none", "no check found")} />);
   expect(screen.getByText("No check found.")).toBeTruthy();
   fireEvent.click(screen.getByText(/View evidence/));
   expect(openWindow).toHaveBeenCalledOnce();
   rerender(<LaneEvidencePanel select={vi.fn()} openWindow={openWindow}
-    evidence={{ ...evidence, outcome: "unable_to_assess", reason: "status_unavailable" }} />);
-  expect(screen.getByText(/Can’t tell — missing status/)).toBeTruthy();
+    evidence={{ ...evidence, outcome: "unable_to_assess", reason: "status_unavailable" }}
+    summary={summary("unable_to_assess", "can't tell — missing status or gaps", "status_unavailable")} />);
+  expect(screen.getByText(/Can't tell — missing status/)).toBeTruthy();
 });
 
 it("shows the closest opposite lanes across the RPM boundary and retains the earlier observation", () => {
@@ -53,7 +60,7 @@ it("shows the closest opposite lanes across the RPM boundary and retains the ear
     { lane_off: "A", reported_by: "B", elapsed_s: 301, duration_s: 6, rpm_median: 3508 },
     { lane_off: "B", reported_by: "A", elapsed_s: 313, duration_s: 6, rpm_median: 3494 },
   ] as const;
-  render(<LaneEvidencePanel select={select} openWindow={vi.fn()} evidence={{
+  render(<LaneEvidencePanel select={select} openWindow={vi.fn()} summary={summary("both", "both lanes")} evidence={{
     source: "skyview_device_status", outcome: "both", recording_interval_s: 1,
     intervals: intervals.map(x => ({ ...x, rows: x.duration_s, start_utc: null, in_runup_band: x.rpm_median >= 3500 })),
   }} />);
@@ -70,4 +77,12 @@ it("shows the closest opposite lanes across the RPM boundary and retains the ear
   fireEvent.click(screen.getByText("Additional observations (1)"));
   fireEvent.click(earlier);
   expect(select).toHaveBeenLastCalledWith(0);
+});
+
+it("carries the engine's notes on the card, never a pass", () => {
+  render(<LaneEvidencePanel select={vi.fn()} openWindow={vi.fn()}
+    evidence={{ source: "skyview_device_status", outcome: "both", recording_interval_s: 1, intervals: [] }}
+    summary={{ ...summary("both", "both lanes (assessed by an earlier version — re-analyse to apply the current rule)"), rule: "legacy", mutual_loss: null, unconfirmed: null }} />);
+  expect(screen.getByText("Both lanes detected (assessed by an earlier version — re-analyse to apply the current rule).")).toBeTruthy();
+  expect(document.body.textContent).not.toContain("✓");
 });

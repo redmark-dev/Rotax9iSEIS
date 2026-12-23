@@ -157,6 +157,7 @@ export interface EngineClient {
     flight_analysis: FlightAnalysis; insight_set: InsightSet; source_filename: string | null;
     reference_state: ReferenceState; reference_changes: ReferenceChangeMarker[];
     ident?: { start_local?: string | null; tz_abbrev?: string | null } | null;
+    lane_check?: import("../types/contract").LaneCheckSummary;
   }>;
   getFleet(includePressureCounts?: boolean): Promise<FleetAnalysis>;
   rebuildFleet(): Promise<FleetAnalysis>;
@@ -504,6 +505,7 @@ export class LocalServerClient implements EngineClient {
       flight_analysis: FlightAnalysis; insight_set: InsightSet; source_filename: string | null;
       reference_state: ReferenceState; reference_changes: ReferenceChangeMarker[];
       ident?: { start_local?: string | null; tz_abbrev?: string | null } | null;
+    lane_check?: import("../types/contract").LaneCheckSummary;
     }>(
       "get_flight",
       { flight_id: flightId }

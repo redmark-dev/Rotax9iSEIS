@@ -175,6 +175,18 @@ export interface LaneEvidence {
   recording_interval_s: number | null;
   intervals: LaneInterval[];
 }
+/** Spec 01 §7 / §8.6.1 (v0.45): the engine's lane-check summary, `get_flight.lane_check`.
+ * The one source of every lane-check wording; built on read, never stored. */
+export interface LaneCheckSummary {
+  source: "skyview_device_status" | "cas" | null;
+  rule: "v0.45" | "legacy" | null;
+  outcome: "both" | "one" | "none" | "unable_to_assess" | null;
+  reason: string | null;
+  mutual_loss: boolean | null;   // null: not evaluated (legacy or no evidence)
+  unconfirmed: boolean | null;
+  ecu_alerts_recorded: boolean;
+  text: string;
+}
 export type BitState = "set" | "clear" | "unknown";
 export interface EngineStatusRow {
   ordinal: number;

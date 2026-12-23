@@ -33,7 +33,7 @@ import { isCasInsightEvent } from "../types/contract";
 import { hours, meterSpan, meterTitle } from "../lib/hourMeters";
 import type {
   Annotation, CasEvent, ExceedanceEvent, FilterTarget, FlightAnalysis, Insight, InsightSeverity, InsightSet,
-  ReferenceChangeMarker, ReferenceState, RuleSet,
+  LaneCheckSummary, ReferenceChangeMarker, ReferenceState, RuleSet,
 } from "../types/contract";
 
 // Spec 14 §7.1 — only these trigger kinds compare the flight against the
@@ -76,6 +76,8 @@ export function FlightView() {
   const [flightAnalysis, setFlightAnalysis] = useState<FlightAnalysis>(fixtureFlight);
   const [ident, setIdent] = useState<{ start_local?: string | null; tz_abbrev?: string | null; route?: string[]; dep_airport?: string | null; arr_airport?: string | null } | null>(null);
   const [insightSet, setInsightSet] = useState<InsightSet>(fixtureInsights);
+  // Spec 01 §8.6.1 (v0.45): the engine's lane-check summary; null in fixture mode.
+  const [laneCheck, setLaneCheck] = useState<LaneCheckSummary | null>(null);
   const [filename, setFilename] = useState(sourceFilename(fixtureFlight.source_keys[0]));
   const [usingFixture, setUsingFixture] = useState(true);
   const [loading, setLoading] = useState(false);
@@ -142,6 +144,7 @@ export function FlightView() {
         setFlightAnalysis(got.flight_analysis);
         setIdent(got.ident ?? null);
         setInsightSet(got.insight_set);
+        setLaneCheck(got.lane_check ?? null);
         setReferenceState(got.reference_state);
         setReferenceChanges(got.reference_changes);
         setResolvedRules(rulesResult.rules);
@@ -176,6 +179,7 @@ export function FlightView() {
           const fa = known?.analysis ?? fixtureFlight;
           setFlightAnalysis(fa);
           setInsightSet(known?.insightSet ?? fixtureInsights);
+          setLaneCheck(null);
           setFilename(sourceFilename(fa.source_keys[0]));
           setAnnotations([]);
           setUsingFixture(true);
@@ -238,6 +242,7 @@ export function FlightView() {
     try {
       const got = await client.getFlight(flightId);
       setInsightSet(got.insight_set);
+      setLaneCheck(got.lane_check ?? null);
       setReferenceState(got.reference_state);
       setReferenceChanges(got.reference_changes);
     } catch {
@@ -552,15 +557,12 @@ export function FlightView() {
 
   const cardModels = useMemo(
     () => insightSet.topics.map((t) => {
-      // Saved CAS summaries predate SkyView evidence. Leave the stored text untouched.
-      const topic = lanes && t.topic_id === "engine_ecu_inflight"
-        ? { ...t, analysis: { ...t.analysis, text: "SkyView does not record CAS alerts in this log. In-flight ECU alerts cannot be assessed." } }
-        : t;
-      return topicCardModel(topic, {
+      // The engine_ecu_inflight line is the engine's, built on read (Spec 01 §8.5 v0.45).
+      return topicCardModel(t, {
         insightsById, markers: referenceChanges, help: topicHelpById[t.topic_id], metrics: flightAnalysis.metrics,
       });
     }),
-    [insightSet, insightsById, referenceChanges, topicHelpById, flightAnalysis.metrics, lanes],
+    [insightSet, insightsById, referenceChanges, topicHelpById, flightAnalysis.metrics],
   );
   const editorTopic = editor ? insightSet.topics.find((t) => t.topic_id === editor.topicId) : undefined;
 
@@ -651,7 +653,7 @@ export function FlightView() {
               ))}
             </div>
           )}
-          <FlightFacts facts={flightFacts(flightAnalysis)} help={topicHelpById["flight_summary"]} engine={engineProfileId} units={unitsSystem} />
+          <FlightFacts facts={flightFacts(flightAnalysis, laneCheck)} help={topicHelpById["flight_summary"]} engine={engineProfileId} units={unitsSystem} />
         </div>
 
         {/* Body */}
@@ -803,8 +805,8 @@ export function FlightView() {
               <h2 style={{ fontSize: 13, fontWeight: 600, margin: "0 0 10px" }}>Analysis</h2>
               <TopicCards
                 cards={cardModels}
-                laneCard={flightId && lanes && flightAnalysis.flight_id === flightId && (
-                  <LaneEvidencePanel key={flightId} evidence={lanes} select={selectLane}
+                laneCard={flightId && lanes && laneCheck && flightAnalysis.flight_id === flightId && (
+                  <LaneEvidencePanel key={flightId} evidence={lanes} summary={laneCheck} select={selectLane}
                     startLocal={ident?.start_local} tz={ident?.tz_abbrev}
                     openWindow={() => showSamples([...tl.visibleWindow])} />
                 )}

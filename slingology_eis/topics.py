@@ -359,23 +359,31 @@ _ECU_CLASS_PHRASE = {
 }
 
 
-_LANE_CHECK_SUMMARY = {"both": "both lanes ✓", "single": "one lane only", "none": "not detected"}
+ECU_ALERTS_NOT_RECORDED = "This log doesn't record ENGINE ECU alerts, so in-flight ECU alerts can't be assessed."
 
 
-def engine_ecu_inflight(ecu_runs: list[dict], sub_threshold_blips: int = 0, lane_check: str = "none") -> dict:
+def engine_ecu_inflight(ecu_runs: list[dict], sub_threshold_blips: int = 0, lane_check: str = "none",
+                        summary: dict | None = None) -> dict:
     """
-    Returns {"analysis": str} (Spec 01 §8.5 v0.21). The topic references
-    its events rather than reporting them: GROUND and IN_FLIGHT runs are
-    CAS events owned by limit_exceedances. The line counts this flight's
-    runs by class, the sub-threshold blips, and the lane-check summary
-    (informational — never an insight).
+    Returns {"analysis": str} (Spec 01 §8.5 v0.21, v0.45). The topic
+    references its events rather than reporting them: GROUND and IN_FLIGHT
+    runs are CAS events owned by limit_exceedances. The line counts this
+    flight's runs by class and the sub-threshold blips, or says the log
+    doesn't record ENGINE ECU alerts, then gives the lane-check summary
+    (lane_check.summarize — informational, never an insight, never a pass).
+    Without `summary`, `lane_check` is a CAS result on a log that records alerts.
     """
-    counts = {c: sum(1 for r in ecu_runs if r["classification"] == c) for c in ECU_CLASSES}
-    parts = [f"{n} {_ECU_CLASS_PHRASE[c]}" for c, n in counts.items() if n]
-    if sub_threshold_blips:
-        parts.append(f"{sub_threshold_blips} brief blip{'s' if sub_threshold_blips != 1 else ''} not counted")
-    analysis = ("ENGINE ECU: " + " · ".join(parts) + ".") if parts else "No ENGINE ECU alerts this flight."
-    analysis += f" Lane check: {_LANE_CHECK_SUMMARY.get(lane_check, lane_check)}."
+    from .lane_check import summarize
+    summary = summary or summarize(None, lane_check, True)
+    if summary["ecu_alerts_recorded"]:
+        counts = {c: sum(1 for r in ecu_runs if r["classification"] == c) for c in ECU_CLASSES}
+        parts = [f"{n} {_ECU_CLASS_PHRASE[c]}" for c, n in counts.items() if n]
+        if sub_threshold_blips:
+            parts.append(f"{sub_threshold_blips} brief blip{'s' if sub_threshold_blips != 1 else ''} not counted")
+        analysis = ("ENGINE ECU: " + " · ".join(parts) + ".") if parts else "No ENGINE ECU alerts this flight."
+    else:
+        analysis = ECU_ALERTS_NOT_RECORDED
+    analysis += f" Lane check: {summary['text']}."
     return {"analysis": analysis}
 
 

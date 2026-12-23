@@ -1,11 +1,13 @@
 import { useEffect, useState } from "react";
-import type { LaneEvidence, LaneSamples } from "../types/contract";
+import type { LaneCheckSummary, LaneEvidence, LaneSamples } from "../types/contract";
 import { clockAt, into } from "../lib/timeLabel";
-import { laneLabel, laneEvidenceText } from "../lib/flightFacts";
+import { laneCardSummary, laneLabel } from "../lib/flightFacts";
 import { EngineRpcError, type EngineClient } from "../lib/engineClient";
 
 interface Props {
   evidence: LaneEvidence;
+  /** The engine's summary (get_flight.lane_check) — the card's wording. */
+  summary: LaneCheckSummary;
   startLocal?: string | null;
   tz?: string | null;
   select: (index: number, lastIndex?: number) => void;
@@ -15,7 +17,7 @@ interface Props {
 const link = { border: 0, padding: 0, background: "none", cursor: "pointer",
   color: "var(--link)", fontSize: 11, textDecoration: "underline" };
 
-export function LaneEvidencePanel({ evidence, startLocal, tz, select, openWindow }: Props) {
+export function LaneEvidencePanel({ evidence, summary: laneSummary, startLocal, tz, select, openWindow }: Props) {
   const observations = evidence.intervals.map((x, index) => ({ x, index }));
   // Intervals are chronological. The closest opposite-lane starts must be
   // adjacent. Keep the earliest tie and preserve the original chart indices.
@@ -33,9 +35,7 @@ export function LaneEvidencePanel({ evidence, startLocal, tz, select, openWindow
   const last = Number.isFinite(closest) ? first + 1 : first;
   const primary = observations.slice(first, last + 1);
   const additional = observations.filter(({ index }) => index < first || index > last);
-  const summary = evidence.outcome === "both" ? "Both lanes detected"
-    : evidence.outcome === "one" ? "One lane detected"
-    : evidence.outcome === "none" ? "No check found" : laneEvidenceText(evidence).replace(/^can/, "Can");
+  const summary = laneCardSummary(laneSummary);
   function row({ x, index }: typeof observations[number]) {
     const local = startLocal && x.start_utc ? clockAt(startLocal, x.elapsed_s) : null;
     const time = local ? local.slice(11) + (tz ? " " + tz : "") : into(x.elapsed_s);
