@@ -18,8 +18,8 @@ flights whose stored result predates the running engine. Web-only changes don't 
 ## 1.3.10, build `1.3.10-config2` — candidate, December 23, 2026
 
 **SkyView configuration integrity; recordings can no longer be removed** (issue #32 on the
-`redmark-dev/Rotax9iSEIS` fork, Part 1: CR-003, CR-005, CR-006 and CR-011; Spec 19 v0.9, Spec 02
-v0.34, Spec 01 v0.46, Spec 14 v0.32, Spec 03 v0.59, Spec 17 v0.12, Spec 04 v1.6).
+`redmark-dev/Rotax9iSEIS` fork: CR-003, CR-005, CR-006 and CR-011; Spec 19 v0.10, Spec 02 v0.35,
+Spec 01 v0.46, Spec 14 v0.32, Spec 03 v0.59, Spec 17 v0.13, Spec 04 v1.6).
 
 **Existing workspaces:** the engine version stays **1.3.10**. No flight needs re-analysis, and no
 fuel-pressure value, limit result or event changes. Settings → App → About shows the *Engine build*,
@@ -30,8 +30,7 @@ the first change or Sync.
 
 - **Removing recordings is disabled everywhere**: on macOS, Linux, Windows and in the browser. The
   operations are refused before anything is read, and Flights no longer offers *Remove*. To leave a
-  recording out of comparisons, click its mark under *In reference*. Removal returns when it is safe
-  against interruption and against an older version running at the same time.
+  recording out of comparisons, click its mark under *In reference*.
 - A recording removed on another computer through Google Drive stays here, marked *Removed on another
   computer, still here*, and is not sent back.
 - *Delete workspace* is unchanged.
@@ -46,6 +45,10 @@ the first change or Sync.
   them are *unknown*.
 - One export recorded with two times, and one recording assigned to two configurations, are listed
   under *To settle*. Nothing there counts for a recording until you decide.
+- A grouping of tail numbers stays listed on Flights and Trends with *ungroup*. Before, grouping the
+  only two tail numbers of a workspace couldn't be undone.
+- An assignment you confirm while Google Drive is syncing is kept. Before, the sync could replace or
+  delete it without a conflict.
 - *Reset* works for every assignment, whether or not its recordings are still here.
 - **A damaged configuration file** no longer stops Sync, Fleet, Trends, Journal, imports or exports.
   Every SkyView fuel-pressure result shows as unverified at once, on every page and in Claude Desktop,

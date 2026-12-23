@@ -38,6 +38,14 @@ refused and the path is recorded as a conflict. Pull refuses to overwrite
 a local change the same way. A conflict stays until the pilot reloads
 (takes Drive's copy) — no merge.
 
+`aircraft_config.json` can be changed by another window or Claude Desktop
+while a pull runs. Its comparison, the decision and the replacement (or
+deletion) are therefore one step under the configuration lock (Spec 02
+§5.8): the lock order is workspace, then configuration, and nothing is
+fetched from Drive while the second is held. A writer that doesn't take
+the lock (an older version, another browser tab) is caught by comparing
+the bytes again just before the replacement.
+
 **Flights.** The Drive manifest lists each flight's fingerprints. A pull
 gives a flight another machine added a `sources.json` that points at the
 workspace's Drive folder (source.DRIVE_FOLDER_NAME), so its log is read
@@ -52,6 +60,7 @@ ordinary flight again.
 """
 from __future__ import annotations
 
+import contextlib
 import fnmatch
 import hashlib
 import json
@@ -164,14 +173,32 @@ def _whole(rel: str, data: bytes) -> bool:
         return False
 
 
-def _atomic_write(p: Path, data: bytes) -> None:
+class _ChangedHere(Exception):
+    """The document isn't the one that was compared any more."""
+
+
+_ANY = object()
+
+
+def _atomic_write(p: Path, data: bytes, expected=_ANY) -> None:
+    """Replace `p` whole; with `expected`, only while it still holds those
+    bytes (None: while it isn't there)."""
     p.parent.mkdir(parents=True, exist_ok=True)
     tmp = p.with_name(f".{p.name}.{uuid.uuid4().hex}.tmp")
     tmp.write_bytes(data)
+    if expected is not _ANY and doc_bytes(p.parent, p.name) != expected:
+        tmp.unlink()
+        raise _ChangedHere(p.name)
     os.replace(tmp, p)
 
 
-def write_doc(ws_dir: Path, rel: str, data: bytes) -> None:
+def _changing(ws_dir: Path, rel: str):
+    """Held from comparing a document to replacing or deleting it. Only
+    aircraft_config.json has a lock of its own; may raise ConfigBusy."""
+    return _aircraft_config.config_lock(ws_dir) if rel == _aircraft_config.DOCUMENT else contextlib.nullcontext()
+
+
+def write_doc(ws_dir: Path, rel: str, data: bytes, expected=_ANY) -> None:
     if rel == "settings.json":
         incoming = json.loads(data)
         try:
@@ -181,11 +208,7 @@ def write_doc(ws_dir: Path, rel: str, data: bytes) -> None:
         if local.get("last_view") is not None:
             incoming["last_view"] = local["last_view"]
         data = json.dumps(incoming, indent=2).encode()
-    if rel == _aircraft_config.DOCUMENT:
-        with _aircraft_config.config_lock(ws_dir):   # one writer among this computer's processes (Spec 02 §5.8)
-            _atomic_write(ws_dir / rel, data)
-        return
-    _atomic_write(ws_dir / rel, data)
+    _atomic_write(ws_dir / rel, data, expected)
 
 
 # ── State ────────────────────────────────────────────────────────────────────
@@ -384,12 +407,14 @@ def _pull(ws_dir: Path, b: DriveBackend, registry_path: Optional[Path] = None, d
     `drive_wins` (first pull of a workspace found on Drive) and `take_drive`
     (the pilot reloading conflicted paths) take Drive's copy over a local one."""
     with workspace_lock(ws_dir):
+        # Taking Drive's copy is a decision about the file as it is now.
+        config, take = _aircraft_config.DOCUMENT, set(take_drive)
+        chosen_over = doc_bytes(ws_dir, config) if drive_wins or config in take else None
         state = load_state(ws_dir)
         lay = layout(b)
         remote = _remote_files(b, state["folder_id"])
         out = {"pulled": [], "deleted_locally": [], "flights_added": [], "flights_updated": [],
                "flights_removal_deferred": [], "conflicts": []}
-        take = set(take_drive)
 
         mf = remote.pop(DRIVE_MANIFEST, None)
         if mf is None and state.get("manifest"):
@@ -442,37 +467,46 @@ def _pull(ws_dir: Path, b: DriveBackend, registry_path: Optional[Path] = None, d
                 continue
             data = b.download(f.id)
             dsha = _sha(_project(rel, data))
-            lbytes = doc_bytes(ws_dir, rel)
-            lsha = _sha(lbytes) if lbytes is not None else None
-            if lsha == dsha:
-                _record(state, rel, f, dsha)
-                _clear_conflict(state, rel)
-                continue
-            local_changed = (lsha is not None) if seen is None else (lsha != seen.get("sha256"))
-            if not local_changed or drive_wins or rel in take:
-                try:
-                    write_doc(ws_dir, rel, data)
-                except _aircraft_config.ConfigBusy:
-                    continue                   # being changed here right now: the next pull takes it
-                _record(state, rel, f, dsha)
-                _clear_conflict(state, rel)
-                out["pulled"].append(rel)
-            elif cls == "derived":
-                # Recomputable: this machine's copy is pushed over Drive's.
-                state["files"][rel] = {"id": f.id, "version": f.version, "sha256": (seen or {}).get("sha256")}
-            else:
+            try:
+                with _changing(ws_dir, rel):
+                    lbytes = doc_bytes(ws_dir, rel)
+                    lsha = _sha(lbytes) if lbytes is not None else None
+                    if lsha == dsha:
+                        _record(state, rel, f, dsha)
+                        _clear_conflict(state, rel)
+                        continue
+                    local_changed = (lsha is not None) if seen is None else (lsha != seen.get("sha256"))
+                    chosen = (drive_wins or rel in take) and (rel != config or lbytes == chosen_over)
+                    if not local_changed or chosen:
+                        write_doc(ws_dir, rel, data, lbytes if rel == config else _ANY)
+                        _record(state, rel, f, dsha)
+                        _clear_conflict(state, rel)
+                        out["pulled"].append(rel)
+                    elif cls == "derived":
+                        # Recomputable: this machine's copy is pushed over Drive's.
+                        state["files"][rel] = {"id": f.id, "version": f.version, "sha256": (seen or {}).get("sha256")}
+                    else:
+                        _add_conflict(state, rel, f)
+            except _ChangedHere:
                 _add_conflict(state, rel, f)
+            except _aircraft_config.ConfigBusy:
+                continue                   # being changed here right now: the next pull takes it
 
         for rel in sorted(state["files"]):
             if rel in remote:
                 continue
-            seen = state["files"].pop(rel)
-            lbytes = doc_bytes(ws_dir, rel)
-            # A flight's documents gone from Drive are part of its removal
-            # there, whether or not its manifest says so yet: kept here.
-            if _flight_of(rel) is None and lbytes is not None and _sha(lbytes) == seen.get("sha256"):
-                (ws_dir / rel).unlink()
-                out["deleted_locally"].append(rel)
+            try:
+                with _changing(ws_dir, rel):
+                    lbytes = doc_bytes(ws_dir, rel)
+                    # A flight's documents gone from Drive are part of its removal
+                    # there, whether or not its manifest says so yet: kept here.
+                    if (_flight_of(rel) is None and lbytes is not None
+                            and _sha(lbytes) == state["files"][rel].get("sha256")):
+                        (ws_dir / rel).unlink()
+                        out["deleted_locally"].append(rel)
+            except _aircraft_config.ConfigBusy:
+                continue                   # as above
+            del state["files"][rel]
             _clear_conflict(state, rel)
 
         out["conflicts"] = [c["path"] for c in state["conflicts"]]

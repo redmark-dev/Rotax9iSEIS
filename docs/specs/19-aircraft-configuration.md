@@ -1,7 +1,7 @@
 # Spec 19 — Aircraft Configuration and Sensor Resolution
 
 **Project:** SlingologyEIS web platform
-**Status:** v0.9 — configuration integrity, engine 1.3.10, build `1.3.10-config2`. Issue #32. v0.8: engine 1.3.8, issue #7.
+**Status:** v0.10 — recording removal is discontinued. v0.9 — configuration integrity, engine 1.3.10, build `1.3.10-config2`. Issue #32. v0.8: engine 1.3.8, issue #7.
 **Builds on:** Spec 01 (§6.4 channel registry, §6.5 log sources, §8.2 missingness), Spec 02 (§6
 workspace documents, §7 export), Spec 14 (§5 Settings, §6 Journal).
 **Evidence:** read-only inventory of one SkyView installation's exports (EIS-Engineering
@@ -11,6 +11,7 @@ workspace documents, §7 export), Spec 14 (§5 Settings, §6 Journal).
 
 | Rev | Change |
 |---|---|
+| 0.10 | **Recording removal is discontinued** (Owner decision OD-13, 2026-12-23, issue #32). §4.2: disabling it is final, not a step before another design. No change to behaviour. |
 | 0.9 | **Configuration integrity** (issue #32; CR-003, CR-005, CR-006, CR-011 of the 2026-12-22 review; design D3 with its amendment, EIS-Engineering `199e583`; Owner, 2026-12-23). §4: groups owned by the aliases, reconciled when they change (re-key, merge, split); unresolved evidence held where it can't qualify; stable assignment and detached-record ids; Reset by id. New §4.1: the configuration's state (absent, valid, damaged, unsupported) and the effective assessment every reader sees. New §4.2: removing recordings is disabled on every host. §3: a duplicate import is reported. §8: acceptance 13–19. §8.1: explicit validation. No change to parsing, `config_id`, undisputed bracketing, FUEL-1, values or limits; engine version unchanged. |
 | 0.8 | **Astra r2** (I007 follow-up CF-006, CF-007, CF-008 and the id-privacy note, 2026-12-17). `config_id` covers everything that decides resolution (calibration present, blocking problems, sensor function, allow-listed name, normalised `differential`); `differential` defined once (absent in a library entry = 0; anything but 0/1 unresolved); a tie of different configurations is a barrier to bracketing, not dropped; sensor ids kept only when on the app's list of Dynon library ids, else as a digest. |
 | 0.7 | **Fourth review** (Claude I007-CL3-001…006, Gemini R5-01/02, 2026-12-17). Exception to principle 2 stated (the warning replaces today's info diagnostic, with or without a configuration); warnings SkyView-only; profile field defined in Spec 01 §6.3 with OM citation; *Plain entry* never qualified and shown as such on fuel-pressure results; library `name` allow-listed; accepted risk of the MAP precondition recorded; implementation of §5 gated on the Dynon recording-time and identity fixes. |
@@ -229,7 +230,7 @@ file is kept, its Journal entries are removed, and the workspace continues witho
 If the rename fails, the file is untouched and the message says so. An *unsupported* file is
 read-only and can't be set aside.
 
-### 4.2 Removing recordings is disabled (v0.9)
+### 4.2 Removing recordings is disabled (v0.9; final, v0.10)
 
 No host removes a recording: not macOS, Linux, Windows or the browser. `remove_flight`,
 `remove_flights`, `remove_missing_flight` and `reclassify_flights` answer `UNSUPPORTED_IN_HOST`
@@ -239,8 +240,9 @@ marked so, and isn't sent back (Spec 17 §9). Excluding a recording from compari
 it again work as before, and so does *Delete workspace*, which is not a recording removal.
 
 **Why.** Removing several documents and folders together, safely against interruption and against
-an older version of the app running at the same time, needs its own design and its own
-qualification on each system (issue #32, Part 2). Until then the app removes nothing.
+an older version of the app running at the same time, would need a design and a qualification of
+its own on each system. The Owner discontinued that work (OD-13, issue #32). The app removes no
+recording, and none of this is planned to change.
 
 ## 5. Which recordings a configuration applies to
 
