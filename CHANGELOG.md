@@ -15,6 +15,43 @@ flights whose stored result predates the running engine. Web-only changes don't 
 
 ---
 
+## 1.3.10 — December 22, 2026
+
+**Lane check: confirmed evidence only, one wording everywhere** (issue #31 on the
+`redmark-dev/Rotax9iSEIS` fork, CR-002 and CR-004; Spec 01 v0.45, Spec 03 v0.58, Spec 10 v0.18,
+Spec 16 v1.33).
+
+**Existing workspaces:** the engine version moves from 1.3.9 to **1.3.10**, so the next Sync offers
+to re-analyse every stored flight. Until a SkyView flight is re-analysed, its lane result carries the
+note *(assessed by an earlier version — re-analyse to apply the current rule)*. On the logs used to
+qualify this release, re-analysis changes no lane-check outcome and no lane-off interval.
+
+### Detection (SkyView)
+
+- A lane is read as switched off only when exactly one lane's status word reports *no data from the
+  opposite lane* (bit 19) and the other word is valid and clear. The source documents the bit, not a
+  switch position: reading it as a lane check is an inference, and the app labels it as detected
+  evidence, never as a passed check.
+- Rows where both lanes report the bit at once are kept as *loss of data between lanes* and never
+  counted. With no lane-off evidence, the result is *can't tell — simultaneous loss between lanes*.
+- A flag whose other status word is missing is kept as unconfirmed and never counted.
+- Intervals no longer merge across a missing word, a sampling gap or a row of another kind.
+
+### One wording on every surface
+
+- The Flight page's facts row and Lane A/B card, the engine computer alerts card, Claude Desktop's
+  `flight_get`, `eis.flight_info` in notebooks and `slingology-eis ecu` all show one engine summary.
+  The ✓ after *both lanes* is gone.
+- A log that doesn't record ENGINE ECU alerts (SkyView) now says so, instead of *No ENGINE ECU alerts*.
+- The Lane A/B card lists loss of data between lanes and unconfirmed flags as their own neutral rows.
+
+### Limitations
+
+- Real Garmin G3X, AXIS and Garmin Pilot logs were not available for this release: Garmin coverage is
+  synthetic CAS logs and source review. The Garmin CAS path is unchanged.
+- The bit-19 meaning comes from the MGL RDAC CAN manual (Table 7); the Rotax display interface
+  specification has not been obtained.
+
 ## 1.3.2 — December 16, 2026
 
 **Ground runs and short flights are flights; uploaded workspaces work fully** (issue #8 on the

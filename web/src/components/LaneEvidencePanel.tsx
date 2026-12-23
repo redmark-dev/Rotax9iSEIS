@@ -36,10 +36,32 @@ export function LaneEvidencePanel({ evidence, summary: laneSummary, startLocal, 
   const primary = observations.slice(first, last + 1);
   const additional = observations.filter(({ index }) => index < first || index > last);
   const summary = laneCardSummary(laneSummary);
-  function row({ x, index }: typeof observations[number]) {
+  function when(x: { start_utc: string | null; elapsed_s: number; duration_s: number }) {
     const local = startLocal && x.start_utc ? clockAt(startLocal, x.elapsed_s) : null;
     const time = local ? local.slice(11) + (tz ? " " + tz : "") : into(x.elapsed_s);
-    const duration = x.duration_s > 0 ? " · ~" + Number(x.duration_s.toFixed(2)) + " s" : "";
+    return { time, duration: x.duration_s > 0 ? " · ~" + Number(x.duration_s.toFixed(2)) + " s" : "" };
+  }
+  // Spec 03 v0.58 (#31): mutual loss and unconfirmed flags are their own
+  // neutral rows after the lane intervals, never a lane switched off.
+  const other = [
+    ...(evidence.mutual_loss ?? []).map((x) => ({ x, label: "Loss of data between lanes" })),
+    ...(evidence.unconfirmed ?? []).map((x) => {
+      const opposite = x.reported_by === "A" ? "B" : "A";
+      return { x, label: `Lane ${x.reported_by} reports no data from lane ${opposite} — lane ${opposite}'s status missing` };
+    }),
+  ].sort((a, b) => a.x.elapsed_s - b.x.elapsed_s);
+  function otherRow({ x, label }: typeof other[number], i: number) {
+    const { time, duration } = when(x);
+    return <div key={"other" + i} data-lane-other="" style={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between",
+      gap: 4, padding: "6px 0", borderTop: "1px solid var(--border)", fontSize: 12 }}>
+      <span>{label}</span>
+      <span style={{ fontVariantNumeric: "tabular-nums", color: "var(--text-secondary)" }}>
+        {time}{duration} · {Math.round(x.rpm_median).toLocaleString("en-US")} RPM
+      </span>
+    </div>;
+  }
+  function row({ x, index }: typeof observations[number]) {
+    const { time, duration } = when(x);
     return <button key={index} type="button" onClick={() => select(index)}
       title={laneLabel(x)}
       style={{ ...link, display: "flex", flexWrap: "wrap", width: "100%", justifyContent: "space-between",
@@ -59,10 +81,13 @@ export function LaneEvidencePanel({ evidence, summary: laneSummary, startLocal, 
       <summary style={{ cursor: "pointer" }}>Additional observations ({additional.length})</summary>
       {additional.map(row)}
     </details>}
+    {other.map(otherRow)}
     <div style={{ margin: "6px 0", fontSize: 11 }}>Detection does not establish that the check passed.</div>
     <details style={{ fontSize: 11, marginBottom: 6 }}>
       <summary style={{ cursor: "pointer" }}>How to read the evidence</summary>
-      Lane A off is reported by B, and lane B off by A. Bit 19 indicates missing data from the opposite lane.
+      Lane A off is reported by B, and lane B off by A. Bit 19 indicates missing data from the opposite lane;
+      reading it as a lane switched off is an inference, made only when the other lane's status is valid and clear.
+      Rows where both lanes report it, or where the other lane's status is missing, are shown but not counted.
       Durations are approximate. The run-up band gives context only.
       {additional.length > 0 && primary.length === 2 && " The closest A and B start times are shown together."}
       {observations.map(({ x, index }) => <div key={index}>

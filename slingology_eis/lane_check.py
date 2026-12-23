@@ -9,10 +9,18 @@ OPPOSITE_DATA_LOST = 1 << 19
 
 
 def detect(rows, origin, profile, takeoff):
+    """Spec 01 §8.6.1 (v0.45, issue #31). Bit 19 is documented as *no data
+    from the opposite lane*; reading a lane as switched off is an inference
+    that needs bit 19 in exactly one word with both words valid. Each row in
+    context is classed exclusive (per lane), mutual loss, unconfirmed (per
+    reporter), clear or invalid; contiguous rows of one class form an
+    interval, and only lane-off (exclusive) intervals count."""
     times = rows.elapsed_s
     cadence, _ = native_sampling(times)
-    intervals = []
-    result = dict(source="skyview_device_status", recording_interval_s=cadence, intervals=intervals)
+    intervals, mutual, unconfirmed = [], [], []
+    # v0.45: every fresh analysis writes both lists, possibly empty.
+    result = dict(source="skyview_device_status", recording_interval_s=cadence, intervals=intervals,
+                  mutual_loss=mutual, unconfirmed=unconfirmed)
 
     def unable(reason):
         return dict(result, outcome="unable_to_assess", reason=reason)
@@ -32,23 +40,38 @@ def detect(rows, origin, profile, takeoff):
     # Never bridge missing samples, invalid words or changes of context.
     gap = times.diff().gt(max(step * 1.5, step + 0.05))
     incomplete = bool((gap & (eligible | eligible.shift(fill_value=False))).any())
-    for reporter, off in (("B", "A"), ("A", "B")):
-        if reporter not in rows:
-            incomplete = True
-            continue
-        words = rows[reporter]
-        valid = eligible & words.notna()
-        incomplete |= bool((eligible & ~valid).any())
-        flagged = valid & ((words.fillna(0).astype("int64") & OPPOSITE_DATA_LOST) != 0)
-        segment = (gap | ~valid).cumsum()
-        indices = rows.index[flagged]
+    absent = pd.Series(float("nan"), index=rows.index)
+    words = {lane: rows[lane] if lane in rows else absent for lane in ("A", "B")}
+    if "A" not in rows or "B" not in rows:
+        incomplete = True
+    valid = {lane: eligible & w.notna() for lane, w in words.items()}
+    incomplete |= any(bool((eligible & ~valid[lane]).any()) for lane in ("A", "B") if lane in rows)
+    flagged = {lane: valid[lane] & ((w.fillna(0).astype("int64") & OPPOSITE_DATA_LOST) != 0)
+               for lane, w in words.items()}
+    both_valid = valid["A"] & valid["B"]
+    fa, fb = flagged["A"], flagged["B"]
+    # Row classes: lane B off (A reports), lane A off (B reports), mutual loss, unconfirmed.
+    LANE_B_OFF, LANE_A_OFF, MUTUAL, UNCONFIRMED = 1, 2, 3, 4
+    cls = pd.Series(0, index=rows.index)
+    cls[both_valid & fa & ~fb] = LANE_B_OFF
+    cls[both_valid & fb & ~fa] = LANE_A_OFF
+    cls[(fa & ~valid["B"]) | (fb & ~valid["A"])] = UNCONFIRMED
+    cls[fa & fb] = MUTUAL
+    active = cls != 0
+
+    def runs(mask, own_valid, kind):
+        # An interval never extends or merges across a gap, a row whose own
+        # word(s) are missing, or a row of another active class; a merge also
+        # needs the time from the end of the last row's nominal coverage to
+        # the next start to be under 3 s.
+        segment = (gap | ~own_valid | (active & (cls != kind))).cumsum()
+        indices = rows.index[mask]
         if not len(indices):
-            continue
-        # Test the gap from the end of the last sample's nominal coverage.
-        # Clear samples may split short pulses; count only flagged rows.
+            return []
         stamps = times.loc[indices]
         starts = segment.loc[indices].diff().ne(0) | ((indices.to_series().diff() > 1) &
                                                        ((stamps.diff() - step).round(6) >= 3))
+        out = []
         for _, run in rows.loc[indices].groupby(starts.cumsum()):
             start, last = float(run.elapsed_s.iloc[0]), float(run.elapsed_s.iloc[-1])
             rpm = float(run.rpm.median())
@@ -57,13 +80,25 @@ def detect(rows, origin, profile, takeoff):
                 end = min(end, float(times.iloc[run.index[-1] + 1]))
             if takeoff is not None:
                 end = min(end, takeoff)
-            intervals.append(dict(lane_off=off, reported_by=reporter,
-                                  start_utc=(origin + pd.Timedelta(seconds=start)).isoformat() + "Z" if origin is not None else None,
-                                  elapsed_s=start, duration_s=round(end - start, 6), rows=len(run),
-                                  rpm_median=rpm, in_runup_band=limits["runup_rpm_min"] <= rpm <= limits["runup_rpm_max"]))
+            out.append(dict(start_utc=(origin + pd.Timedelta(seconds=start)).isoformat() + "Z" if origin is not None else None,
+                            elapsed_s=start, duration_s=round(end - start, 6), rows=len(run), rpm_median=rpm,
+                            in_runup_band=limits["runup_rpm_min"] <= rpm <= limits["runup_rpm_max"]))
+        return out
+
+    for kind, reporter, off in ((LANE_A_OFF, "B", "A"), (LANE_B_OFF, "A", "B")):
+        intervals += [dict(lane_off=off, reported_by=reporter, **r) for r in runs(cls == kind, both_valid, kind)]
+    for reporter in ("B", "A"):
+        for r in runs((cls == UNCONFIRMED) & flagged[reporter], valid[reporter], UNCONFIRMED):
+            r.pop("in_runup_band")
+            unconfirmed.append(dict(reported_by=reporter, **r))
+    for r in runs(cls == MUTUAL, both_valid, MUTUAL):
+        r.pop("in_runup_band")
+        mutual.append(r)
     intervals.sort(key=lambda r: r["elapsed_s"])
     if len({r["lane_off"] for r in intervals}) == 2:
         return dict(result, outcome="both")
+    if mutual and not intervals:
+        return unable("simultaneous_loss")
     if cadence is None or cadence > 1:
         return unable("coarse_sampling")
     if incomplete:

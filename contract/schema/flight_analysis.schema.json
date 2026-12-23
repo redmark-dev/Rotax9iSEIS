@@ -224,7 +224,7 @@
       "properties": {
         "source": { "const": "skyview_device_status" },
         "outcome": { "enum": ["both", "one", "none", "unable_to_assess"] },
-        "reason": { "enum": ["no_status_channels", "no_decoder", "coarse_sampling", "status_unavailable", "no_stationary_run", "no_takeoff"] },
+        "reason": { "enum": ["no_status_channels", "no_decoder", "coarse_sampling", "status_unavailable", "no_stationary_run", "no_takeoff", "simultaneous_loss"] },
         "recording_interval_s": { "type": ["number", "null"] },
         "intervals": {
           "type": "array",
@@ -241,6 +241,39 @@
               "rows": { "type": "integer", "minimum": 1 },
               "rpm_median": { "type": "number" },
               "in_runup_band": { "type": "boolean" }
+            }
+          }
+        },
+        "mutual_loss": {
+          "description": "Spec 01 §8.6.1 v0.45: rows with bit 19 in both valid words. Optional: absent on analyses stored before engine 1.3.10, which means not evaluated, never none found.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["start_utc", "elapsed_s", "duration_s", "rows", "rpm_median"],
+            "properties": {
+              "start_utc": { "type": ["string", "null"] },
+              "elapsed_s": { "type": "number" },
+              "duration_s": { "type": "number", "minimum": 0 },
+              "rows": { "type": "integer", "minimum": 1 },
+              "rpm_median": { "type": "number" }
+            }
+          }
+        },
+        "unconfirmed": {
+          "description": "Spec 01 §8.6.1 v0.45: bit 19 in one word with the other word missing or its column absent. Optional, as mutual_loss.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["reported_by", "start_utc", "elapsed_s", "duration_s", "rows", "rpm_median"],
+            "properties": {
+              "reported_by": { "enum": ["A", "B"] },
+              "start_utc": { "type": ["string", "null"] },
+              "elapsed_s": { "type": "number" },
+              "duration_s": { "type": "number", "minimum": 0 },
+              "rows": { "type": "integer", "minimum": 1 },
+              "rpm_median": { "type": "number" }
             }
           }
         }

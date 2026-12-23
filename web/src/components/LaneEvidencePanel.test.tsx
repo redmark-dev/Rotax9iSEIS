@@ -86,3 +86,18 @@ it("carries the engine's notes on the card, never a pass", () => {
   expect(screen.getByText("Both lanes detected (assessed by an earlier version — re-analyse to apply the current rule).")).toBeTruthy();
   expect(document.body.textContent).not.toContain("✓");
 });
+
+it("lists mutual loss and unconfirmed flags as neutral rows, never as a lane off", () => {
+  render(<LaneEvidencePanel select={vi.fn()} openWindow={vi.fn()}
+    summary={{ ...summary("one", "one lane · also loss of data between lanes · also flags with the other lane's status missing"),
+      mutual_loss: true, unconfirmed: true }}
+    evidence={{ source: "skyview_device_status", outcome: "one", recording_interval_s: 1,
+      intervals: [{ lane_off: "A", reported_by: "B", start_utc: null, elapsed_s: 10, duration_s: 5, rows: 5, rpm_median: 3450, in_runup_band: false }],
+      mutual_loss: [{ start_utc: null, elapsed_s: 30, duration_s: 3, rows: 3, rpm_median: 3450 }],
+      unconfirmed: [{ reported_by: "A", start_utc: null, elapsed_s: 40, duration_s: 2, rows: 2, rpm_median: 3450 }] }} />);
+  const other = document.querySelectorAll("[data-lane-other]");
+  expect([...other].map((e) => e.firstElementChild?.textContent)).toEqual([
+    "Loss of data between lanes", "Lane A reports no data from lane B — lane B's status missing"]);
+  expect(screen.getAllByText(/^Lane . off$/)).toHaveLength(1);
+  expect(screen.getByText("One lane detected · also loss of data between lanes · also flags with the other lane's status missing.")).toBeTruthy();
+});
