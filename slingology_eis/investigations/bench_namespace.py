@@ -95,8 +95,11 @@ class Workspace:
         if fa is None:
             raise KeyError(f"no flight {flight_id} in this workspace")
         self.touched.add(flight_id)
+        from ..lane_check import view
         return {"flight_id": flight_id, "header": fa.header, "phases": fa.phases, "events": fa.exceedances,
-                "metrics": {k: (v or {}).get("value") for k, v in (fa.metrics or {}).items()}}
+                "metrics": {k: (v or {}).get("value") for k, v in (fa.metrics or {}).items()},
+                # Spec 16 §4.2 (v1.15): the same lane check flight_get returns (local times aside).
+                "lane_check": view(fa)}
 
     def load_flight(self, flight_id: str, channels: Optional[list] = None, start_s: Optional[float] = None,
                     end_s: Optional[float] = None) -> pd.DataFrame:

@@ -22,7 +22,10 @@ const proposeFilter = vi.fn(async () => casProposal);
 
 vi.mock("../lib/engineClient", () => {
   const overrides: Record<string, unknown> = {
-    getFlight: async () => ({ flight_analysis: casFlight, insight_set: casInsights, reference_state: null, reference_changes: [] }),
+    getFlight: async () => ({ flight_analysis: casFlight, insight_set: casInsights, reference_state: null, reference_changes: [],
+      // The engine's summary for a CAS source (Spec 01 §8.6.1 v0.45).
+      lane_check: { source: "cas", rule: null, outcome: "none", reason: null, mutual_loss: null, unconfirmed: null,
+        ecu_alerts_recorded: true, text: "no check found" } }),
     getChannelRegistry: async () => ({ channels: [], slot_groups: [], max_chart_slots: 6 }),
     getChartPresets: async () => ({ presets: [] }),
     getAppSettings: async () => ({}),

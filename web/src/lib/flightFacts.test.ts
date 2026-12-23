@@ -4,7 +4,7 @@ import { createElement } from "react";
 import { FLIGHT_FACT_IDS, admitFacts, flightFacts } from "./flightFacts";
 import { FlightFacts } from "../components/FlightFacts";
 import eventsFlight from "../fixtures/flight-events-analysis.json";
-import type { FlightAnalysis } from "../types/contract";
+import type { FlightAnalysis, LaneCheckSummary } from "../types/contract";
 
 const fa = eventsFlight as unknown as FlightAnalysis;
 
@@ -32,16 +32,20 @@ describe("Flight facts allow-list", () => {
   it("shows plain values and — when unavailable", () => {
     const bare = { ...fa, metrics: {}, ecu_lane_check: undefined } as unknown as FlightAnalysis;
     expect(flightFacts(bare).map((f) => f.value)).toEqual(["—", "—", "—", "—"]);
-    const lane = flightFacts({ ...fa, ecu_lane_check: "both" }).find((f) => f.id === "lane_check");
-    expect(lane?.value).toBe("both lanes");
   });
 });
 
-it("uses SkyView evidence even without CAS and distinguishes inadequate coverage", () => {
-  const evidence = { source: "skyview_device_status" as const, recording_interval_s: 5, intervals: [] };
-  const fact = (ev: FlightAnalysis["lane_check_evidence"]) =>
-    flightFacts({ ...fa, metrics: { ...fa.metrics, cas_engine_ecu_events: { ...fa.metrics.cas_engine_ecu_events, missing: "CHANNEL_MISSING" } },
-      lane_check_evidence: ev }).find(f => f.id === "lane_check")?.value;
-  expect(fact({ ...evidence, outcome: "both" })).toBe("both lanes");
-  expect(fact({ ...evidence, outcome: "unable_to_assess", reason: "coarse_sampling" })).toContain("sampling too coarse");
+// Spec 10 §4.3 (v0.18): the Lane check fact is the engine's summary text
+// (get_flight.lane_check) — no wording is rebuilt in the UI.
+it("shows the engine's lane-check summary as the fact, unchanged", () => {
+  const lane = (text: string, outcome: LaneCheckSummary["outcome"]): LaneCheckSummary => ({
+    source: "skyview_device_status", rule: "v0.45", outcome, reason: null, mutual_loss: false, unconfirmed: false,
+    ecu_alerts_recorded: false, text });
+  const fact = (s: LaneCheckSummary | null) => flightFacts(fa, s).find(f => f.id === "lane_check")?.value;
+  expect(fact(lane("both lanes", "both"))).toBe("both lanes");
+  expect(fact(lane("can't tell — sampling too coarse", "unable_to_assess"))).toBe("can't tell — sampling too coarse");
+  expect(fact(lane("both lanes · also loss of data between lanes", "both"))).toBe("both lanes · also loss of data between lanes");
+  // Stored fields alone never produce a lane fact: the engine's summary does.
+  expect(fact(null)).toBe("—");
+  expect(flightFacts({ ...fa, ecu_lane_check: "both" }).find(f => f.id === "lane_check")?.value).toBe("—");
 });

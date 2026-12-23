@@ -171,9 +171,28 @@ export interface LaneInterval {
 export interface LaneEvidence {
   source: "skyview_device_status";
   outcome: "both" | "one" | "none" | "unable_to_assess";
-  reason?: "no_status_channels" | "no_decoder" | "coarse_sampling" | "status_unavailable" | "no_stationary_run" | "no_takeoff";
+  reason?: "no_status_channels" | "no_decoder" | "coarse_sampling" | "status_unavailable" | "no_stationary_run" | "no_takeoff"
+    | "simultaneous_loss";
   recording_interval_s: number | null;
-  intervals: LaneInterval[];
+  intervals: LaneInterval[];   // exclusive rows only: a lane read as switched off
+  /** v0.45 (#31): rows with bit 19 in both valid words. Absent on analyses stored before 1.3.10 (not evaluated). */
+  mutual_loss?: LaneMutualLoss[];
+  /** v0.45 (#31): bit 19 in one word, the other word missing. Absent on analyses stored before 1.3.10. */
+  unconfirmed?: LaneUnconfirmed[];
+}
+export interface LaneMutualLoss { start_utc: string | null; elapsed_s: number; duration_s: number; rows: number; rpm_median: number }
+export interface LaneUnconfirmed extends LaneMutualLoss { reported_by: "A" | "B" }
+/** Spec 01 §7 / §8.6.1 (v0.45): the engine's lane-check summary, `get_flight.lane_check`.
+ * The one source of every lane-check wording; built on read, never stored. */
+export interface LaneCheckSummary {
+  source: "skyview_device_status" | "cas" | null;
+  rule: "v0.45" | "legacy" | null;
+  outcome: "both" | "one" | "none" | "unable_to_assess" | null;
+  reason: string | null;
+  mutual_loss: boolean | null;   // null: not evaluated (legacy or no evidence)
+  unconfirmed: boolean | null;
+  ecu_alerts_recorded: boolean;
+  text: string;
 }
 export type BitState = "set" | "clear" | "unknown";
 export interface EngineStatusRow {

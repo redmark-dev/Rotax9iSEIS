@@ -1,7 +1,7 @@
 # Spec 01 — Engine Contract
 
 **Project:** SlingologyEIS web platform
-**Status:** Draft v0.44 — Optional inferred mode presentation (#23). v0.43 — Recorded timestamp and source position (#23). v0.42 — On-demand SkyView status bit 1 evidence (§7, §8.6.2) (#23). v0.41 — for review (v0.41: SkyView recording time, §6.5; v0.40: SkyView lane-check evidence, §8.6.1; v0.39: `lane_a_volts`, `lane_b_volts`; v0.38: `fuel_remaining_gal`; v0.37: aircraft configuration, Spec 19; v0.36: header.sampling, recording resolution; v0.35: engine_run_min from RPM; v0.34: named hour meters, §8.3.1; v0.33: `list_rule_occurrences`, every occurrence of one rule across the workspace — Spec 09 v0.24 §11.2, proposed; v0.32: a limit's events carry a level, and a limit may carry the OM's outer figure — Spec 09 v0.22 §6.9; v0.31: a finished notebook reopens on new analysis and keeps its earlier summaries; cruise DA and OAT in a flight's facts — Spec 16 v0.16; v0.30: §7's study operations agree with Spec 06 v1.1 and Spec 16 v0.13 — notebooks only, the hand-study operations and `.eisstudy` retired; the owner's marks and questions; v0.29: Investigations operations after Spec 16 v0.5, Session E, built on `research`; v0.28: Investigations operations, §7, Spec 16 v0.3, built on `research`; v0.27: Research operations, §7, Spec 06 v0.3, built on `research`; v0.23–0.26: Garmin AXIS log sources, §6.5; v0.25 implemented on `main`)
+**Status:** Draft v0.45 — Lane-check evidence from confirmed rows only; one lane-check summary on every surface; ENGINE ECU alerts not recorded is never *none* (#31). v0.44 — Optional inferred mode presentation (#23). v0.43 — Recorded timestamp and source position (#23). v0.42 — On-demand SkyView status bit 1 evidence (§7, §8.6.2) (#23). v0.41 — for review (v0.41: SkyView recording time, §6.5; v0.40: SkyView lane-check evidence, §8.6.1; v0.39: `lane_a_volts`, `lane_b_volts`; v0.38: `fuel_remaining_gal`; v0.37: aircraft configuration, Spec 19; v0.36: header.sampling, recording resolution; v0.35: engine_run_min from RPM; v0.34: named hour meters, §8.3.1; v0.33: `list_rule_occurrences`, every occurrence of one rule across the workspace — Spec 09 v0.24 §11.2, proposed; v0.32: a limit's events carry a level, and a limit may carry the OM's outer figure — Spec 09 v0.22 §6.9; v0.31: a finished notebook reopens on new analysis and keeps its earlier summaries; cruise DA and OAT in a flight's facts — Spec 16 v0.16; v0.30: §7's study operations agree with Spec 06 v1.1 and Spec 16 v0.13 — notebooks only, the hand-study operations and `.eisstudy` retired; the owner's marks and questions; v0.29: Investigations operations after Spec 16 v0.5, Session E, built on `research`; v0.28: Investigations operations, §7, Spec 16 v0.3, built on `research`; v0.27: Research operations, §7, Spec 06 v0.3, built on `research`; v0.23–0.26: Garmin AXIS log sources, §6.5; v0.25 implemented on `main`)
 **Suggested repo path:** `docs/specs/01-engine-contract.md`
 **Baseline reviewed:** repo snapshot at commit `ed0ca33` (2026-07-07); provided project logs
 **Follows:** design discussion (Sept 2026). **Precedes:** Spec 02 (Results Bundle & Workspace), Spec 03 (UI Information Architecture), Spec 04 (Pyodide Spike Plan)
@@ -37,6 +37,7 @@
 | 0.39 | **ECU lane voltages** (owner, 2026-12-17; engine 1.3.6). §6.4 registry gains `lane_a_volts` and `lane_b_volts` (V, electrical): the Rotax iS ECU lane supply voltages as the CAN bus reports them. SkyView `A VOLTS (CAN)` / `B VOLTS (CAN)` map to them. Carried and charted only; no limit, metric or insight reads them. |
 | 0.40 | **SkyView lane-check evidence** (issue #9, owner, 2026-12-17; engine 1.3.9). New §8.6.1: on a SkyView recording with a Rotax iS profile, evidence of each lane being switched off comes from bit 19 of the per-lane device status words (*No data received from opposite lane*, MGL RDAC CAN manual Table 7, owner-verified), read in context (on the ground, engine running, stationary, before the recording's first takeoff). New `lane_check_evidence` with four outcomes; detection of a check, never of a pass. Garmin's §8.6 CAS path unchanged. |
 | 0.41 | **SkyView recording time** (issue #7, engine 1.3.7). §6.5 adds optional header evidence for automatic UTC placement. Existing display dates, phases and metrics are unchanged. |
+| 0.45 | **Lane-check evidence: confirmed rows only** (issue #31, CR-002/CR-004; Owner, 2026-12-22; engine 1.3.10). §8.6.1: bit 19 is documented as *no data from the opposite lane*; reading a lane as switched off is an inference, and needs bit 19 in exactly one lane's word with both words valid. Rows with bit 19 in both words are *mutual loss*, and a flag whose opposite word is missing is *unconfirmed*; both are kept (`mutual_loss`, `unconfirmed`) and never counted. Intervals never merge across a gap, a missing word or a row of another class. Mutual loss with no lane-off interval is `unable_to_assess` (`simultaneous_loss`). §8.5: the `engine_ecu_inflight` line comes from one summary, built on read, and says when the log records no ENGINE ECU alerts. Analyses stored before 1.3.10 present as `legacy`. |
 | 0.44 | Clarify display-only experimental interpretation of native status (§8.6.2). |
 | 0.43 | Add native endpoint provenance to engine_status_samples selections (§7, ECO-007). |
 | 0.42 | On-demand SkyView status bit 1 evidence (§7, §8.6.2) (#23, experimental). |
@@ -285,6 +286,8 @@ All operations use one envelope, regardless of transport.
 | `rebuild_baselines` | `update_fleet` with a new `FleetSelection`/`BaselineConfig` → `evaluate_insights` |
 | `what_if_rules` | `validate_rules` → `evaluate_insights` only |
 | `ecu_check` | `analyze_ecu` |
+
+**`get_flight` lane check (v0.45, issue #31).** The result carries `lane_check`: `{ source, rule, outcome, reason, mutual_loss: boolean | null, unconfirmed: boolean | null, ecu_alerts_recorded, text }`, computed on read by the engine (§8.5 and §8.6.1), and the same in every host. `analyze_ecu`'s per-flight entries carry the same summary as `lane_check_summary`; their `lane_check` stays the CAS result alone.
 
 **Staleness rules** (drives incremental recompute): a `FlightAnalysis` is stale if its log, profile, params, or engine major.minor changed; a `FleetAnalysis` if its set of flight analyses, selection, or baseline config changed; an `InsightSet` if its flight, fleet, or rules changed.
 
@@ -581,6 +584,11 @@ interface TopicResult {
 
 **`engine_ecu_inflight` is a referencing topic (v0.21, Spec 10 §4.1 / D19).** The event itself — any `GROUND` or `IN_FLIGHT` ENGINE ECU run — is a CAS event owned by the events owner (`limit_exceedances`, §8.6), reported once, filterable (Spec 09) and acknowledgeable (Spec 14). `engine_ecu_inflight` emits **no insight of its own**: its analysis line gives the class counts for the flight (`GROUND_START` n, `LANE_CHECK` n, `GROUND` n, `IN_FLIGHT` n, blips n), the `lane_check` summary, and — when the flight has a `GROUND` or `IN_FLIGHT` event — a link to that event with its severity badge mirrored, exactly as `overboost_time` references its limit event. Ground-context classes (`GROUND_START`, `LANE_CHECK`, `GROUND_SHUTDOWN`) never produce an event or an insight; they are the routine case on nearly every flight. The topic's Spec 10 status (Admitted, provisional — D18) is unchanged: its condition closes on the first `IN_FLIGHT` event, which will surface as a CAS event.
 
+**Lane and alert wording (v0.45).** The analysis line is built when the flight is read, from stored fields, by the same summary the flight result carries as `lane_check`:
+- **Lane source:** `lane_check_evidence` where present, else `ecu_lane_check` where the log records ENGINE ECU alerts, else "—".
+- **Lane wording:** *Lane check: both lanes* / *one lane* / *no check found* / *can't tell — reason*, then *· also loss of data between lanes* when mutual loss is present and *· also flags with the other lane's status missing* when unconfirmed flags are present. Never a tick, never *passed*.
+- **Alert wording:** when the log has no CAS alert channel, the line says *"This log doesn't record ENGINE ECU alerts, so in-flight ECU alerts can't be assessed."* It never says *No ENGINE ECU alerts* there.
+
 ```ts
 interface Insight {
   id: string; topic_id: string; rule_id: string;
@@ -629,7 +637,7 @@ A run in UNKNOWN phase is classified by the nearest preceding known phase and fl
 
 **`EcuRun`** keeps the existing columns (`start`/`end` (UTC + `elapsed_s`), `duration_s`, `lane_check_pair`, `lane_check_note`, `co_alerts`, the per-run context means — RPM, power %, oil pressure/temp, coolant temp, main volts, battery amps, fuel pressure, IAS, baro altitude — `volts_delta`, `rpm_accel_pre`, `oil_nan_frac`) and adds `phase` (the deciding phase) and `phase_uncertain`.
 
-**`EcuAnalysis`** carries per-classification counts, `sub_threshold_blips`, per-event co-active alerts for every `GROUND` and `IN_FLIGHT` run (BACKLOG B3 — per event, never a pooled table), and `lane_check: "both" | "single" | "none"` per flight, displayed as *both lanes ✓* / *one lane only* / *not detected*. It no longer carries a recommended-actions list or a pooled in-flight pattern analysis: `analyze_inflight_pattern` and `RECOMMENDED_ACTIONS_ENGINE_ECU_INFLIGHT` leave the engine (the correlation study was a one-time research question, answered; it survives as a notebook at most). `ENGINE ECU` leaves `ALWAYS_ABNORMAL` — its abnormality is decided by classification, not a static list. The topic's help entry (§8.8) describes the classes in plain language and may name the OM/Rotax-generic follow-up (fault-log read); it carries no aircraft-specific wiring guidance (Spec 10 §9 item 11).
+**`EcuAnalysis`** carries per-classification counts, `sub_threshold_blips`, per-event co-active alerts for every `GROUND` and `IN_FLIGHT` run (BACKLOG B3 — per event, never a pooled table), and `lane_check: "both" | "single" | "none"` per flight, displayed through the lane-check summary (§8.5, v0.45) as *both lanes* / *one lane* / *no check found*. It no longer carries a recommended-actions list or a pooled in-flight pattern analysis: `analyze_inflight_pattern` and `RECOMMENDED_ACTIONS_ENGINE_ECU_INFLIGHT` leave the engine (the correlation study was a one-time research question, answered; it survives as a notebook at most). `ENGINE ECU` leaves `ALWAYS_ABNORMAL` — its abnormality is decided by classification, not a static list. The topic's help entry (§8.8) describes the classes in plain language and may name the OM/Rotax-generic follow-up (fault-log read); it carries no aircraft-specific wiring guidance (Spec 10 §9 item 11).
 
 #### 8.6.1 SkyView lane-check evidence (v0.40, issue #9)
 
@@ -653,6 +661,13 @@ distributor); not yet obtained. So:
 | Bit 19 in the **B** word | Lane B reports no data from lane A | Lane A switched off |
 | Bit 19 in the **A** word | Lane A reports no data from lane B | Lane B switched off |
 
+**Documented and inferred (v0.45).** What the source documents is bit 19 = *this lane received no data from the opposite lane*; it is not a switch-position signal. Everything below is EIS's inference:
+- bit 19 in exactly one lane's word, with the other word valid and clear, while stationary with the engine running before departure, is read as the pilot switching the opposite lane off;
+- bit 19 in both valid words at once is read as a loss of the link between lanes, or an artefact;
+- bit 19 with the opposite word missing cannot be interpreted.
+
+Results are labelled as detected evidence, never as a measured switch position or a passed check.
+
 Owner validation (2026-12-17): the owner switches lane A off ~5 s, on ~5 s, then lane B off ~5 s,
 on. On his recordings with both flags, the B-word flag came first in 27 of 29, and on 1 s or
 faster recordings each flag lasted a median 6 s with ~8 s between them. Two runs in the other
@@ -670,22 +685,33 @@ The run-up RPM band (`runup_rpm_min`–`max`) is shown as context, **not** a gat
 the owner's run-ups sit near 3,450 rpm, below the 3,500 band edge. A flag outside this context
 is kept as raw evidence, not counted as a check, and never raised as an alert in this revision.
 
-**Intervals.** Contiguous recorded rows with the flag form one interval per lane; intervals of
-one lane less than 3 s apart merge. Times come from recorded timestamps; an interval's
-duration is bounded by the recording interval, never interpolated.
+**Rows and intervals (v0.45).** Within the context above, each recorded row is classed:
+- **exclusive:** bit 19 in one lane's word, the other word valid and clear. The opposite lane is read as off.
+- **mutual loss:** bit 19 in both words, both valid.
+- **unconfirmed:** bit 19 in one word, the other word missing (blank, malformed or `FFFFFFFF`), or its column absent.
+- **clear:** both words valid, no bit 19.
+- **invalid:** any other row with a missing word.
+
+Contiguous rows of one class form an interval: lane-off (per lane), mutual loss, or unconfirmed (per reporting lane). Two intervals of the same class (and the same lane or reporter) merge when the time from the end of the first one's nominal coverage to the next start is under 3 s **and** every row between them is clear. An interval never extends or merges across a sampling gap, an invalid row (for lane-off and mutual-loss intervals), a row whose reporting word is missing (for unconfirmed intervals), or a row of another active class. Times come from recorded timestamps; duration runs from the first row to the last plus one nominal interval, capped by the next row and by the takeoff cutoff, never interpolated.
 
 ```ts
 interface LaneCheckEvidence {
   source: "skyview_device_status";
   outcome: "both" | "one" | "none" | "unable_to_assess";
   reason?: "no_status_channels" | "no_decoder" | "coarse_sampling" | "status_unavailable"
-         | "no_stationary_run" | "no_takeoff";
+         | "no_stationary_run" | "no_takeoff" | "simultaneous_loss";
   intervals: Array<{ lane_off: "A" | "B"; reported_by: "A" | "B"; start_utc: string | null;
                      elapsed_s: number; duration_s: number; rows: number;
-                     rpm_median: number; in_runup_band: boolean }>;
+                     rpm_median: number; in_runup_band: boolean }>;   // exclusive rows only
+  mutual_loss?: Array<{ start_utc: string | null; elapsed_s: number; duration_s: number;
+                        rows: number; rpm_median: number }>;          // v0.45
+  unconfirmed?: Array<{ reported_by: "A" | "B"; start_utc: string | null; elapsed_s: number;
+                        duration_s: number; rows: number; rpm_median: number }>;   // v0.45
   recording_interval_s: number | null;
 }
 ```
+
+`mutual_loss` and `unconfirmed` are optional in the contract, because analyses stored before 1.3.10 lack them. Every analysis produced at 1.3.10 or later writes both (possibly empty). **An absent field means *not evaluated*, never *none found*.**
 
 An inferred clock leaves `start_utc` null. Elapsed time remains available. If cadence cannot
 be measured, the recording interval is null. Duration extends from the first flagged row to
@@ -693,22 +719,21 @@ the last plus one nominal interval, capped by the next row and first takeoff. A 
 loss of stationary running or a sampling gap breaks the interval. A gap exceeds the nominal
 interval by more than the greater of 50 ms and half that interval.
 
-**Outcomes.**
-- `both`: at least one interval with lane A off and one with lane B off, at any sampling
-  interval. Two intervals of the same lane are not both.
-- `one`: intervals for one lane only, on a recording of 1 s or finer with the status words
-  available through the stationary running period before takeoff. On coarser recordings, one
-  lane is `unable_to_assess` (`coarse_sampling`): a ~5 s check can fall between samples.
-  At 1 s or finer, incomplete coverage gives `unable_to_assess` (`status_unavailable`)
-  unless both lanes were observed. Keep all detected intervals regardless of outcome.
-- `none`: no interval, with the same adequacy as `one`, and at least 30 s of stationary running
-  before takeoff.
-- `unable_to_assess`: anything else, with its reason. A recording with no takeoff (a ground
-  run) reports its intervals with outcome `both`/`one`/`unable_to_assess` and reason
-  `no_takeoff` where it would otherwise be `none`.
+**Outcomes (v0.45).** Only lane-off intervals count. The first rule that applies decides:
+1. `both`: lane-off intervals for lane A and for lane B, at any sampling interval. Two intervals of the same lane are not both. Mutual-loss or unconfirmed intervals alongside are reported and do not change it.
+2. `unable_to_assess` (`simultaneous_loss`): mutual-loss intervals and no lane-off interval.
+3. `unable_to_assess` (`coarse_sampling`): a recording interval over 1 s, or none measurable. A ~5 s check can fall between samples.
+4. `unable_to_assess` (`status_unavailable`): a counted row with a missing word, an absent status column, or a sampling gap in the context. This includes any recording with unconfirmed flags.
+5. `one`: lane-off intervals for one lane only.
+6. `unable_to_assess` (`no_takeoff`): a recording with no takeoff (a ground run) and no interval.
+7. `unable_to_assess` (`no_stationary_run`): less than 30 s of stationary running before takeoff.
+8. `none`.
 
-Detection is evidence that each lane was switched off, never that the check passed. A check
-recorded in a separate ground run before the flight belongs to that recording; linking the two
+`no_decoder` and `no_status_channels` apply before the context, as before. Keep every detected interval of every class regardless of outcome. Detection is evidence that each lane was switched off, never that the check passed.
+
+**Analyses stored before v0.45.** These are recognised by the absence of `mutual_loss`. They are presented by the summary (§8.5) with `rule: "legacy"`, `mutual_loss: null` and `unconfirmed: null`, and their stored outcome is shown with a re-analysis note. The exception is a legacy `both` in which every lane-A interval overlaps in time with every lane-B interval, the signature of shared rows: it is presented as `unable_to_assess`, *assessed by an earlier version — re-analyse*. Stored analyses are never rewritten in place. The 1.3.10 version bump marks them for re-analysis.
+
+A check recorded in a separate ground run before the flight belongs to that recording; linking the two
 waits for the recording-session work (Spec 19 §5 prerequisites).
 
 **Acceptance (issue #9).** Synthetic SkyView fixtures: A then B; B then A; one lane; the same
@@ -718,6 +743,17 @@ counted); a profile without `ecu_status`; a ground run. Garmin CAS results, even
 classifications unchanged (regression). Same results in-process, over HTTP and under Pyodide
 (Spec 04). Owner's dataset, aggregate only: outcomes per recording, and the owner-confirmed
 run-ups read as `both` with lane A first. The implementing release bumps the engine version.
+
+**Acceptance (issue #31, v0.45).** Test matrix L1–L34 (EIS-Engineering `workstreams/issue-031/test-matrix.md`, design D2), in-process, over HTTP and under Pyodide. Specifically:
+- shared rows (1 row; 5 rows; at 5 s sampling; ground run) → `simultaneous_loss`, with no lane-off interval;
+- partial overlap → the exclusive parts plus one mutual-loss interval;
+- unconfirmed flags for both lanes → `status_unavailable`, never `both`;
+- class changes break intervals;
+- the 3 s boundary (2.75 s merges, 3.00 s splits, at 4 Hz);
+- mutual loss on the last row before takeoff is clamped like a lane-off interval;
+- legacy evidence presents `null`, not `false`.
+
+The Owner's dataset, aggregate: outcomes and lane-off intervals unchanged on all 91 distinct recordings, `mutual_loss` and `unconfirmed` empty, as predicted by the D2 reference model.
 
 **CAS events (v0.21).** Every `GROUND` and `IN_FLIGHT` run is also emitted as an **event** in the flight's event list, alongside limit exceedances. Events share one shape with a `source` discriminator:
 

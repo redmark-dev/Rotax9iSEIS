@@ -1,4 +1,4 @@
-import type { FlightAnalysis, LaneInterval, LaneEvidence } from "../types/contract";
+import type { FlightAnalysis, LaneInterval, LaneCheckSummary } from "../types/contract";
 
 export function laneLabel(x: LaneInterval) {
   return "Lane " + x.lane_off + " off — reported by lane " + x.reported_by;
@@ -18,29 +18,14 @@ export interface FlightFact {
   value: string; // plain value, "—" when unavailable — no badge, no severity
 }
 
-const LANE_CHECK_TEXT: Record<NonNullable<FlightAnalysis["ecu_lane_check"]>, string> = {
-  both: "both lanes",
-  single: "one lane",
-  none: "no check found",
-};
-
-function laneText(fa: FlightAnalysis): string {
-  const ev = fa.lane_check_evidence;
-  if (!ev) {
-    const lane = fa.metrics.cas_engine_ecu_events?.missing ? undefined : fa.ecu_lane_check;
-    return lane ? LANE_CHECK_TEXT[lane] : "—";
-  }
-  return laneEvidenceText(ev);
-}
-
-export function laneEvidenceText(ev: LaneEvidence): string {
-  if (ev.outcome !== "unable_to_assess") return LANE_CHECK_TEXT[ev.outcome === "one" ? "single" : ev.outcome];
-  const reasons = {
-    no_status_channels: "no device status channels", no_decoder: "no supported decoder",
-    coarse_sampling: "sampling too coarse", status_unavailable: "missing status or gaps",
-    no_stationary_run: "insufficient stationary running", no_takeoff: "no takeoff recorded",
-  };
-  return "can’t tell — " + (ev.reason ? reasons[ev.reason] : "insufficient data");
+// Spec 01 §8.6.1 / Spec 10 §4.3 (v0.18): the lane-check wording is the
+// engine's (`get_flight.lane_check`), never rebuilt here.
+export function laneCardSummary(summary: LaneCheckSummary): string {
+  return summary.text
+    .replace(/^both lanes/, "Both lanes detected")
+    .replace(/^one lane/, "One lane detected")
+    .replace(/^no check found/, "No check found")
+    .replace(/^can't/, "Can't");
 }
 
 function num(v: unknown, digits: number, unit: string): string {
@@ -49,13 +34,13 @@ function num(v: unknown, digits: number, unit: string): string {
 
 // Every candidate the Flight view knows how to compute. Only ids in
 // FLIGHT_FACT_IDS survive admitFacts().
-function candidateFacts(fa: FlightAnalysis): { id: string; label: string; value: string }[] {
+function candidateFacts(fa: FlightAnalysis, lane?: LaneCheckSummary | null): { id: string; label: string; value: string }[] {
   const m = fa.metrics;
   return [
     { id: "fuel_burned", label: "Fuel burned", value: num(m.fadec_gallons?.value, 1, "gal") },
     { id: "cruise_nmpg", label: "Cruise", value: num(m.cruise_nmpg?.value, 1, "nm/gal") },
     { id: "cruise_fuel_flow", label: "Cruise fuel flow", value: num(m.cruise_fuel_flow_gph?.value, 1, "gal/hr") },
-    { id: "lane_check", label: "Lane check", value: laneText(fa) },
+    { id: "lane_check", label: "Lane check", value: lane?.text ?? "—" },
   ];
 }
 
@@ -64,6 +49,6 @@ export function admitFacts(facts: { id: string; label: string; value: string }[]
   return facts.filter((f): f is FlightFact => allowed.has(f.id));
 }
 
-export function flightFacts(fa: FlightAnalysis): FlightFact[] {
-  return admitFacts(candidateFacts(fa));
+export function flightFacts(fa: FlightAnalysis, lane?: LaneCheckSummary | null): FlightFact[] {
+  return admitFacts(candidateFacts(fa, lane));
 }

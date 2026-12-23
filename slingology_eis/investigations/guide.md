@@ -84,6 +84,12 @@ Writing rules (the same as the EIS Research page, Spec 06 §8):
   for 12 min, above the OM's 46 psi normal maximum and below its 51 psi outer figure (OM: acceptable for max.
   3 s after a power setting change)" — never as exceeding, breaching or over a limit. Only a `level: "limit"`
   event is past the OM limit.
+- **A lane check is detected evidence, never a passed check.** `flight_get`'s `lane_check` (and
+  `eis.flight_info`'s) says what the log shows — *both lanes*, *one lane*, *no check found* or *can't tell*
+  and why — inferred from each lane's status word reporting no data from the other; repeat its `text`,
+  never "the lane check passed". When `ecu_alerts_recorded` is false the log doesn't record ENGINE ECU
+  alerts: write "this log doesn't record ENGINE ECU alerts", never "no ENGINE ECU alerts". A `rule` of
+  `legacy` means an earlier version assessed it; say so.
 - **Describe a cycle as a swing about the setpoint**: "rpm swings 180 rpm peak to peak about 5,650 rpm, every
   3.8 s" — not "rpm drops by 180".
 - **Cite OM pages** you read with `document_read` (name, page). Quote at most a sentence.

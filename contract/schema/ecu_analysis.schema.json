@@ -75,7 +75,22 @@
           "flight_id": { "type": "string" },
           "counts": { "$ref": "#/$defs/counts" },
           "sub_threshold_blips": { "type": "integer" },
-          "lane_check": { "type": "string", "enum": ["both", "single", "none"] }
+          "lane_check": { "type": "string", "enum": ["both", "single", "none"], "description": "The CAS result only (legacy field)." },
+          "lane_check_summary": {
+            "description": "Spec 01 §8.6.1 v0.45: the lane-check summary every surface shows (lane_check.summarize).",
+            "type": "object", "additionalProperties": false,
+            "required": ["source", "rule", "outcome", "reason", "mutual_loss", "unconfirmed", "ecu_alerts_recorded", "text"],
+            "properties": {
+              "source": { "enum": ["skyview_device_status", "cas", null] },
+              "rule": { "enum": ["v0.45", "legacy", null] },
+              "outcome": { "enum": ["both", "one", "none", "unable_to_assess", null] },
+              "reason": { "type": ["string", "null"] },
+              "mutual_loss": { "type": ["boolean", "null"] },
+              "unconfirmed": { "type": ["boolean", "null"] },
+              "ecu_alerts_recorded": { "type": "boolean" },
+              "text": { "type": "string" }
+            }
+          }
         }
       }
     },

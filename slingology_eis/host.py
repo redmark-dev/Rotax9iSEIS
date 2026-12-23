@@ -60,6 +60,7 @@ from .loader import (
 from .loader import source_key as _source_key, log_units, split_session_name, unit_source_key, dynon_version, is_dynon_header
 from .log_sources import LogRef, LogUnavailable, run_now, unsupported_log_reason
 from .source_formats import FORMATS, VIA_FORMAT, source_label
+from .lane_check import summary_for
 from .operations import (
     NO_CARD_TOPICS,
     EcuAnalysis,
@@ -892,6 +893,10 @@ def op_get_flight(params: dict, ctx: dict) -> Any:
     excluded_entry = next((e for e in ws.load_selection(ctx["workspace_dir"]).excluded if e["flight_id"] == flight_id), None)
     return {
         "flight_analysis": fa.to_dict(), "insight_set": iset.to_dict(),
+        # Spec 01 §7 / §8.6.1 (v0.45): the lane-check summary, computed on
+        # read — the one source of the Flight page's, Claude Desktop's and
+        # the topic line's wording.
+        "lane_check": summary_for(fa),
         "source_filename": _source_filename(ctx["workspace_dir"], flight_id),
         # Spec 14 §7.1 — the Flight view header's "Contributes to
         # reference / Excluded from reference (reason)" state, and any

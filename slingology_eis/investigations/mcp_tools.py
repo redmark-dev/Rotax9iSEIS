@@ -230,7 +230,25 @@ def shape_flight(args: dict, g: dict) -> dict:
                       for k, v in (fa.get("metrics") or {}).items()},
             "events": events,
             "available_channels": fa.get("available_channels"), "quality": fa.get("quality"),
+            "lane_check": _lane_check(fa, g, when),
             "topics": topics, "reference_state": g.get("reference_state")}
+
+
+def _lane_check(fa: dict, g: dict, when) -> Optional[dict]:
+    """Spec 16 §4.2 (v1.15, issue #31): the flight's lane-check summary
+    (get_flight.lane_check) with its evidence intervals and their local
+    times. Detected evidence, never a passed check; `ecu_alerts_recorded`
+    false means the log can't show ENGINE ECU alerts, not that there were none."""
+    if g.get("lane_check") is None:
+        return None
+    from ..lane_check import view
+    v = view(fa, g["lane_check"])
+    for key in ("intervals", "mutual_loss_intervals", "unconfirmed_intervals"):
+        for x in v.get(key) or []:
+            w = when(x.get("elapsed_s"), (x.get("elapsed_s") or 0) + (x.get("duration_s") or 0))
+            if w:
+                x["when"] = w
+    return v
 
 
 def run_flight_get(args: dict, call: Call) -> dict:

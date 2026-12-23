@@ -641,6 +641,8 @@ def cmd_ecu(args) -> int:
             print(f"  {e['classification']}  flight={e['flight_id']}  {e['start_utc']}  "
                   f"{e['duration_s']:.0f}s  phase={e['phase']}{' (uncertain)' if e['phase_uncertain'] else ''}  "
                   f"co_alerts={e['co_alerts']}")
+        for f in d["flights"]:
+            print(f"  lane check  flight={f['flight_id']}  {f['lane_check_summary']['text']}")
     return 0
 
 

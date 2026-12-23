@@ -35,6 +35,7 @@ from .phases import detect_phases, phase_segments
 from .channels import CHANNEL_REGISTRY
 from .registry import METRIC_REGISTRY, missing_reason
 from . import topics
+from .lane_check import summary_for
 from . import filters as _filters
 
 # Airborne time (RPM > 3000 & IAS > 30kt — the same proxy loader.py's
@@ -666,6 +667,8 @@ def analyze_ecu(flight_analyses: list[FlightAnalysis]) -> EcuAnalysis:
             "counts": _class_counts(runs),
             "sub_threshold_blips": fa.ecu_sub_threshold_blips,
             "lane_check": fa.ecu_lane_check,
+            # Spec 01 v0.45: the summary every other surface shows (SkyView included).
+            "lane_check_summary": summary_for(fa),
         })
 
     events = [
@@ -2578,7 +2581,7 @@ def evaluate_insights(
         raw = topics.engine_ecu_inflight(
             flight_analysis.ecu_runs,
             sub_threshold_blips=flight_analysis.ecu_sub_threshold_blips,
-            lane_check=flight_analysis.ecu_lane_check,
+            summary=summary_for(flight_analysis),
         )
         topics_out.append({
             "topic_id": "engine_ecu_inflight",
