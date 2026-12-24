@@ -94,9 +94,14 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version-file: .python-version
+      # actions/setup-python has no macOS build of 3.12.16, so take the pinned
+      # version from the same checksum-checked python-build-standalone release
+      # that goes into the bundle.
+      - name: Python (.python-version)
+        run: |
+          tarball=$(python3 -c 'import sys; from pathlib import Path; sys.path.insert(0, "scripts"); import build_extension as b; assert b.PBS_PYTHON == Path(".python-version").read_text().strip(); print(b.fetch_python(sys.argv[1], Path(sys.argv[2])))' "${{ matrix.arch }}" "$RUNNER_TEMP/pbs")
+          tar -xzf "$tarball" -C "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/python/bin" >> "$GITHUB_PATH"
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
