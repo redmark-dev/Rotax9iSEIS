@@ -57,4 +57,6 @@ it("details give the reason and each column's source", () => {
   expect(details.textContent).toContain("a SkyView log doesn't say which EMS recorded it");
   expect(details.textContent).toContain("SkyView firmware 16.7.8 (from the file name)");
   expect(details.textContent).toContain("RPM (ECU, usable, 10 rows used)");
+  expect(details.textContent).toContain("Oil temperature: usable");
+  expect(details.textContent).toContain("EGT 1: usable");
 });

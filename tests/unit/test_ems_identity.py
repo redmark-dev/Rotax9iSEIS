@@ -115,6 +115,14 @@ def test_a_recording_alone_is_undetermined_and_mirrored_columns_count_once():
     assert rpm["state"] == "usable" and used["TACH (CAN)"] == rpm["rows"] and used["RPM L"] == 0
     assert sum(used.values()) == rpm["rows"] == fa.header["capabilities"]["rows"]
     assert fa.header["capabilities"]["ecu_can"]["state"] == "recorded"
+    # The synthetic status columns are blank: counted as columns, never as entries.
+    assert fa.header["capabilities"]["ecu_can"]["status_columns"] == 9
+    assert fa.header["capabilities"]["ecu_can"]["status_columns_with_entries"] == 0
+
+
+def test_status_entries_are_counted():
+    fa = _analysed(_csv(_session(20, values=lambda i, st: {"A DEVICE STS (CAN 1508)": "00080001"})))
+    assert fa.header["capabilities"]["ecu_can"]["status_columns_with_entries"] == 1
 
 
 def test_missing_can_is_not_ems_220_and_conventional_sensors_stay_usable():

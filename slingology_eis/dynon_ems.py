@@ -65,9 +65,15 @@ def _unit(column: str) -> Optional[str]:
     return None if m is None or m.group(1).startswith("CAN") else m.group(1)
 
 
+def _entries(raw: pd.Series) -> pd.Series:
+    """Cells with something in them. Missing values are tested first: pandas
+    versions differ in what astype(str) makes of them."""
+    return raw.notna() & (raw.where(raw.notna(), "").astype(str).str.strip() != "")
+
+
 def _column(sess: pd.DataFrame, column: str, can: bool, bound: bool, st: pd.Series) -> tuple[dict, pd.Series]:
     raw = sess[column]
-    entries = raw.notna() & (raw.astype(str).str.strip() != "")
+    entries = _entries(raw)
     num = pd.to_numeric(raw, errors="coerce")
     finite = num.notna() & (num.abs() != float("inf"))
     rec = {"column": column, "source": "can" if can else "conventional", "unit": _unit(column),
@@ -125,7 +131,7 @@ def capabilities(sess: pd.DataFrame, sources: dict) -> dict:
         num = pd.to_numeric(sess[c], errors="coerce").dropna()
         with_data += bool(len(num)) and bool((num != 0).any())
     status_cols = [c for c in sess.columns if _STATUS.search(c)]
-    status_text = sum(bool((sess[c].astype(str).str.strip().replace("nan", "") != "").any()) for c in status_cols)
+    status_text = sum(bool(_entries(sess[c]).any()) for c in status_cols)
     can = {"columns": len(can_cols), "columns_with_data": int(with_data),
            "status_columns": len(status_cols), "status_columns_with_entries": int(status_text),
            "state": "absent" if not can_cols else "recorded" if with_data else "empty"}
