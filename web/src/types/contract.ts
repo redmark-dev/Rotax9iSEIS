@@ -264,6 +264,9 @@ export interface FlightAnalysis {
     meters?: HourMeter[];
     /** #8 (Spec 01 v0.36): absent from analyses before 1.3.3. */
     sampling?: Sampling;
+    /** Issue #5 (Spec 01 v0.48 §6.5.1): SkyView only; absent on analyses made before it. */
+    ems?: EmsEvidence;
+    capabilities?: RecordingCapabilities;
     skyview_pressure?: PressureEvidence;
     /** SkyView native bounds. Missing or unplaced recordings have no verified UTC interval. */
     recording_time?: {
@@ -2262,3 +2265,24 @@ export interface PinsListing {
 
 /** A pin's question: an id, a new one by title, or none (unassigned). */
 export type PinQuestionTarget = string | { title: string } | null;
+
+// Issue #5 (Spec 01 v0.48 §6.5.1): SkyView EMS identity and recorded channel capabilities. Evidence only.
+export type EmsModel = "SV-EMS-220" | "SV-EMS-221";
+export type EmsStatus = "confirmed" | "inferred" | "undetermined" | "conflicting";
+export interface EmsModuleIdentity { module: string; model: EmsModel | null; status: EmsStatus; candidates?: EmsModel[]; reasons: string[] }
+export interface EmsEvidence {
+  platform: { family: "SkyView"; variant: "Classic" | "HDX" | null; variant_status: "confirmed" | "undetermined";
+              firmware_hint: string | null; firmware_source: "file_name" | null };
+  identity: { rules: number; inference: "inactive" | "active"; modules: EmsModuleIdentity[] };
+}
+export type ChannelState = "absent" | "empty" | "invalid" | "observed_unqualified" | "usable";
+export interface ChannelColumn {
+  column: string; source: "can" | "conventional"; unit: string | null; state: ChannelState;
+  reason?: "all_zero" | "binding_unqualified"; entries?: number; finite?: number; rows_used: number; first_s?: number; last_s?: number;
+}
+export interface RecordingCapabilities {
+  rules: number; rows: number;
+  quantities: { quantity: string; state: ChannelState; rows: number; columns: ChannelColumn[] }[];
+  ecu_can: { columns: number; columns_with_data: number; status_columns: number; status_columns_with_entries: number;
+             state: "absent" | "empty" | "recorded" };
+}

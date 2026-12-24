@@ -98,6 +98,91 @@
             "filled_share": { "type": ["number", "null"] }
           }
         },
+        "ems": {
+          "description": "Issue #5, Spec 01 v0.48 \u00a76.5.1: SkyView display platform and EMS identity. Evidence only.",
+          "type": "object", "additionalProperties": false, "required": ["platform", "identity"],
+          "properties": {
+            "platform": {
+              "type": "object", "additionalProperties": false,
+              "required": ["family", "variant", "variant_status", "firmware_hint", "firmware_source"],
+              "properties": {
+                "family": { "const": "SkyView" },
+                "variant": { "enum": ["Classic", "HDX", null] },
+                "variant_status": { "enum": ["confirmed", "undetermined"] },
+                "firmware_hint": { "type": ["string", "null"] },
+                "firmware_source": { "enum": ["file_name", null] }
+              }
+            },
+            "identity": {
+              "type": "object", "additionalProperties": false, "required": ["rules", "inference", "modules"],
+              "properties": {
+                "rules": { "type": "integer" },
+                "inference": { "enum": ["inactive", "active"] },
+                "modules": {
+                  "type": "array", "minItems": 1,
+                  "items": {
+                    "type": "object", "additionalProperties": false, "required": ["module", "model", "status", "reasons"],
+                    "properties": {
+                      "module": { "type": "string" },
+                      "model": { "enum": ["SV-EMS-220", "SV-EMS-221", null] },
+                      "status": { "enum": ["confirmed", "inferred", "undetermined", "conflicting"] },
+                      "candidates": { "type": "array", "items": { "enum": ["SV-EMS-220", "SV-EMS-221"] } },
+                      "reasons": { "type": "array", "items": { "type": "string" } }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "capabilities": {
+          "description": "Issue #5, Spec 01 v0.48 \u00a76.5.1: a SkyView recording's channel capabilities, from its native rows.",
+          "type": "object", "additionalProperties": false, "required": ["rules", "rows", "quantities", "ecu_can"],
+          "properties": {
+            "rules": { "type": "integer" },
+            "rows": { "type": "integer" },
+            "quantities": {
+              "type": "array",
+              "items": {
+                "type": "object", "additionalProperties": false, "required": ["quantity", "state", "rows", "columns"],
+                "properties": {
+                  "quantity": { "type": "string" },
+                  "state": { "enum": ["absent", "empty", "invalid", "observed_unqualified", "usable"] },
+                  "rows": { "type": "integer" },
+                  "columns": {
+                    "type": "array",
+                    "items": {
+                      "type": "object", "additionalProperties": false, "required": ["column", "source", "unit", "state", "rows_used"],
+                      "properties": {
+                        "column": { "type": "string" },
+                        "source": { "enum": ["can", "conventional"] },
+                        "unit": { "type": ["string", "null"] },
+                        "state": { "enum": ["absent", "empty", "invalid", "observed_unqualified", "usable"] },
+                        "reason": { "enum": ["all_zero", "binding_unqualified"] },
+                        "entries": { "type": "integer" },
+                        "finite": { "type": "integer" },
+                        "rows_used": { "type": "integer" },
+                        "first_s": { "type": "number" },
+                        "last_s": { "type": "number" }
+                      }
+                    }
+                  }
+                }
+              }
+            },
+            "ecu_can": {
+              "type": "object", "additionalProperties": false,
+              "required": ["columns", "columns_with_data", "status_columns", "status_columns_with_entries", "state"],
+              "properties": {
+                "columns": { "type": "integer" },
+                "columns_with_data": { "type": "integer" },
+                "status_columns": { "type": "integer" },
+                "status_columns_with_entries": { "type": "integer" },
+                "state": { "enum": ["absent", "empty", "recorded"] }
+              }
+            }
+          }
+        },
         "aircraft": {
           "type": "object",
           "additionalProperties": false,

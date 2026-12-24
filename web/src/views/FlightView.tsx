@@ -2,6 +2,7 @@ import { laneLabel } from "../lib/flightFacts";
 import { LaneEvidencePanel, LaneSamplesPanel } from "../components/LaneEvidencePanel";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { reducedSampling, samplingText, samplingTitle } from "../lib/sampling";
+import { EmsFacts } from "../components/EmsFacts";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { NavShell } from "../components/NavShell";
 import { InsightCard } from "../components/InsightCard";
@@ -613,6 +614,7 @@ export function FlightView() {
               {samplingText(h.sampling)}
             </div>
           )}
+          <EmsFacts flight={flightAnalysis} />
           <div style={{ display: "flex", alignItems: "center", gap: 10, marginTop: 6, flexWrap: "wrap" }}>
             <span className="mono" style={{ fontSize: 11, color: "var(--text-secondary)" }}>{filename}</span>
             {!usingFixture && referenceState && (

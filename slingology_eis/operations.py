@@ -477,6 +477,10 @@ def analyze_flight(
         }
         header["recording_time"] = {key: info.raw[key] for key in
                                     ("time_source", "date_source", "start_recorded", "start_utc", "end_utc")}
+        if info.raw.get("ems_evidence"):
+            # Issue #5 (Spec 01 v0.48 §6.5.1): evidence only, read by no analysis.
+            header["ems"] = info.raw["ems_evidence"]["ems"]
+            header["capabilities"] = info.raw["ems_evidence"]["capabilities"]
 
     params_hash = content_hash(params)
     profile_ref = engine_profile_ref(engine_config, engine_name)
