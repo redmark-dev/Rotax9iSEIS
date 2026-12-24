@@ -15,6 +15,20 @@ flights whose stored result predates the running engine. Web-only changes don't 
 
 ---
 
+## 1.3.10, build `1.3.10-ems1` — candidate, December 24, 2026
+
+**SkyView EMS identification evidence** (issue #5; Spec 01 v0.48, Spec 03 v0.60).
+
+- A SkyView flight's facts name its EMS model with the evidence status: *confirmed*, *inferred*,
+  *undetermined* or *conflicting*. A SkyView log alone doesn't say which EMS recorded it, so flights
+  show *EMS model undetermined*. Automatic identification from the recorded channels is not active.
+- The same line says which engine readings the recording carries and whether ECU data was recorded.
+  Its details list each reading's source column and state.
+- Nothing analytical changes, and the engine version stays 1.3.10. Flights analysed earlier say the
+  evidence wasn't recorded; they aren't re-analysed.
+
+---
+
 ## 1.3.10, build `1.3.10-config2` — December 23, 2026
 
 **SkyView configuration integrity; recordings can no longer be removed** (issue #32 on the

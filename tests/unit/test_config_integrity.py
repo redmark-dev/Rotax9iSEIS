@@ -1250,7 +1250,7 @@ def test_h4_a_healthy_file_from_1_3_10(two):
 def test_h7_the_build_label_is_not_the_engine_version(both):
     w = both
     c = w.ok("get_capabilities")
-    assert (c["engine_version"], c["host_version"]) == (__version__, __build__) == ("1.3.10", "1.3.10-config2")
+    assert (c["engine_version"], c["host_version"]) == (__version__, __build__) == ("1.3.10", "1.3.10-ems1")
     # Nothing waits for re-analysis because of the build.
     assert all(r["status"] != "needs_reanalysis" for r in w.ok("list_flights_with_status")["rows"])
     assert w.ok("scan_workspace")["reanalyzed_flight_ids"] == []

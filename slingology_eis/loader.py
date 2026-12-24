@@ -1119,6 +1119,11 @@ def dynon_lane_rows(data: bytes, filename: str):
     return rows.sort_values("elapsed_s", kind="stable").reset_index(drop=True), origin if clock == "gps" else None
 
 
+def _dynon_evidence(sess: pd.DataFrame, names: dict) -> dict:
+    from .dynon_ems import evidence
+    return {"ems_evidence": evidence(sess, DYNON_ENGINE_SOURCES, names)}
+
+
 def _load_dynon(data: bytes, filename: str, max_fill_gap_s: float,
                 channel_assignments: Optional[dict]) -> tuple[pd.DataFrame, AirframeInfo]:
     p, base, units, s, unit_name = _dynon_unit(data, filename)
@@ -1181,6 +1186,9 @@ def _load_dynon(data: bytes, filename: str, max_fill_gap_s: float,
             # "last" logged). See _dynon_session_frame.
             "baro_setting": dict(df.attrs.get("baro_setting") or {}),
             "dropped_rows": p.dropped_rows, "download_date": names["date"], "part": names["part"],
+            # Issue #5: EMS identity and channel capabilities from the native
+            # rows, before the grid. Evidence only; nothing above reads it.
+            **_dynon_evidence(sess, names),
         },
     )
     _set_meters(info, meters, "tach" if "tach" in has else "hobbs")

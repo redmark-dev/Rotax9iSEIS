@@ -1,6 +1,6 @@
 # SlingologyEIS — Rotax iS Engine Analytics
 
-**Engine 1.3.10 · application build 1.3.10-config2** — check the engine with `slingology-eis --version` and the exact build/commit in Settings → App → About.
+**Engine 1.3.10 · application build 1.3.10-ems1** — check the engine with `slingology-eis --version` and the exact build/commit in Settings → App → About.
 
 Free, open-source engine health analytics for Rotax iS FADEC-controlled aircraft engines
 (912iS, 915iS, 916iS), built for how these engines actually work rather than retrofitted
@@ -25,7 +25,7 @@ them to your own Drive:
   investigation as a notebook; the EIS pages run at `127.0.0.1:8420` while Desktop is open. See
   *Investigations* below.
 
-**Status:** Current stable baseline (engine 1.3.10, build 1.3.10-config2) adds Dynon SkyView aircraft configuration in Settings → Aircraft, per-recording configuration assessments, and Rotax SkyView ECU lane-check evidence where the recording supports it. Recording removal is permanently disabled: use Exclude / Include to manage analyses, or create a new workspace from the recordings you want to retain. Ground sessions and short flights are retained as flights and can be excluded from reference calculations as appropriate. Earlier milestones: 1.3.2 lists **ground runs** (engine run, never airborne) as *Ground session* flights kept out of the reference, keeps **short flights** as ordinary flights, and makes workspaces built by uploading files work fully (preview, Include, Skipped details). 1.3.1 names each flight's **hour meters** — Tach, Hobbs, CAN engine time — start to end, and
+**Status:** Build 1.3.10-ems1 (engine 1.3.10) adds SkyView EMS identification evidence to each SkyView flight's facts: the EMS model with its evidence status (undetermined until verified evidence is available; automatic inference is not active) and which engine readings each recording carries. Analytical results are unchanged and existing flights are not re-analysed. The stable baseline it builds on (engine 1.3.10, build 1.3.10-config2) adds Dynon SkyView aircraft configuration in Settings → Aircraft, per-recording configuration assessments, and Rotax SkyView ECU lane-check evidence where the recording supports it. Recording removal is permanently disabled: use Exclude / Include to manage analyses, or create a new workspace from the recordings you want to retain. Ground sessions and short flights are retained as flights and can be excluded from reference calculations as appropriate. Earlier milestones: 1.3.2 lists **ground runs** (engine run, never airborne) as *Ground session* flights kept out of the reference, keeps **short flights** as ordinary flights, and makes workspaces built by uploading files work fully (preview, Include, Skipped details). 1.3.1 names each flight's **hour meters** — Tach, Hobbs, CAN engine time — start to end, and
 takes an AXIS flight's ending engine hours from its tach reading. 1.3.0 reads **Dynon SkyView** logs (`USER_LOG_DATA` CSVs): every power cycle is its
 own flight, a rolling download that repeats or extends earlier flights never duplicates them, and
 the Rotax ECU's CAN readings are preferred. It also takes a flight's local time from its
