@@ -2,7 +2,7 @@
 
 ## How the project is run
 
-- Design is spec-first. Every behaviour is owned by one of `docs/specs/01`–`16`; a change to
+- Design is spec-first. Every behaviour is owned by the applicable file in `docs/specs/`; a change to
   behaviour is a revision of the owning spec (revision-history row, same numbering and scope
   conventions), never a standalone addendum. Prompts to Code are functional; Code owns the
   implementation decisions.
@@ -15,7 +15,7 @@
 
 ## Branches
 
-- `main` — releasable. Bug fixes are committed here directly.
+- `main` — integration baseline; use an Owner-authorized dedicated branch for fixes and features. PR creation, merge, release, tags, and issue closure require explicit authorization.
 - `webui` (merged at 1.0.0), `pyodide` (merged at 1.0.1) and `research` (squash-merged at 1.1.0:
   Spec 06 the instrument, Spec 16 Investigations) — kept for history, no new work.
   Feature work of that size goes on a branch off `main`, merged back as a release; `main` is
@@ -49,37 +49,20 @@ every functional decision a session made; keep adding rows there.
 
 ## Real flight-log test data
 
+**Repository boundary (Owner decision, December 2026):** All permitted source and evidence operations stay in `redmark-dev/Rotax9iSEIS` and `redmark-dev/EIS-Engineering`. Do **not** clone, fetch, or access any `AlchemyGeek` repository, including historical test-data repositories, without a new explicit Owner authorization. Do not infer that a private dataset is available. Use only Owner-authorized local data or synthetic fixtures; report real-log tests as skipped when data is absent.
+
 The flight logs (G3X, and from October 2026 Garmin AXIS) used by the
 characterization, contract and CLI tests are private and gitignored (`/data/` in `.gitignore`). They live in a separate
-private repo: **`AlchemyGeek/EIS-Test-Data`** (CSV files at the repo root).
+private fixture source, formerly hosted outside the two authorized repositories. Its contents are not available unless the Owner supplies them locally.
 
-At the start of any session that develops or tests the engine, CLI or web UI:
+For tests, install development dependencies and run the applicable suite:
 
-The owner adds new flights to that repo himself; a session never writes there. The extension's
-*EIS data folder* must point at `data/`, never `data/logs/` (the clone).
+```bash
+pip install -e ".[dev]"
+python -m pytest -q
+```
 
-1. Attach the data repo to the session (cloud sessions: the `add_repo` tool
-   with owner `AlchemyGeek`, repo `EIS-Test-Data`), then clone it next to this
-   checkout:
-   ```bash
-   git clone --depth 1 https://github.com/AlchemyGeek/eis-test-data ../eis-test-data
-   ```
-   It is ~200 MB; give the clone a long timeout (~10 min).
-2. Link it in as the logs folder, so the default `--logs data/logs/` finds it:
-   ```bash
-   mkdir -p data && ln -sfn "$(cd ../eis-test-data && pwd)" data/logs
-   ```
-3. Install and run the tests:
-   ```bash
-   pip install -e ".[dev]"
-   python -m pytest -q
-   ```
-   With the logs present the full suite runs the real-data tests too and takes
-   well over 10 minutes; run it in the background. Without the logs those
-   tests skip automatically. With only *some* of the logs present they fail
-   rather than skip (`TestScanWithRealLogs` needs specific files; the
-   contract tests assert on the full set's counts) — link the whole set or
-   none.
+Real-data test paths require an Owner-authorized **complete** private fixture set supplied locally. If unavailable, leave real-data tests skipped, record the exact skipped counts, and use disposable synthetic fixtures for other verification. Do not download data from a former upstream repository. Partial real-data fixture sets may make characterization/contract checks fail because their expected fixture inventory is incomplete.
 
 Rules for the data:
 
@@ -100,10 +83,13 @@ Rules for the data:
 ```bash
 cd web
 npm ci
-npx vitest run        # 298 tests
+npx vitest run        # run the complete web suite (495 passing at the 2026-12-23 baseline)
 npm run build         # server-mode UI → web/dist/, which `slingology-eis serve` serves
 npm run build:browser # the static site for the browser mode (UI, runtime.json, Pyodide, wheel)
 npm run dev:browser   # browser mode under Vite, engine wheel built into public/engine/
+# SECURITY (2026-12-23): the pinned Vite 8.3.0 has a critical dev-server advisory.
+# Avoid running npm run dev / dev:browser until Vite is patched to >=8.3.7.
+# In particular never expose the dev server using --host or server.host.
 ```
 
 Verify UI changes live in both modes: `slingology-eis serve` and open
