@@ -1,4 +1,4 @@
--r requirements.txt
-
-pytest>=8.0
-jsonschema>=4.0   # contract test-only: validates results against contract/schema/*.json, never imported by the engine itself
+# Development install, resolved fresh from the ranges in pyproject.toml (the
+# dev extra: pytest, jsonschema and the Research packages). For the exact,
+# hash-checked versions use requirements/*.lock — see requirements/README.md.
+-e .[dev]

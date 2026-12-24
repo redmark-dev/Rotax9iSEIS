@@ -182,8 +182,13 @@ def build(wheel: Path, out: Path, arch: str, cache: Path) -> Path:
         with tarfile.open(tarball) as tf:
             tf.extractall(stage, filter="data")          # → stage/python
         py = stage / "python" / "bin" / "python3"
-        subprocess.run([str(py), "-m", "pip", "install", "--no-cache-dir", "--disable-pip-version-check",
-                        "--quiet", f"{wheel.resolve()}[investigations]"], check=True)
+        # Exact, hash-checked dependencies (requirements/research.lock), then
+        # the engine wheel on top of them.
+        pip = [str(py), "-m", "pip", "install", "--no-cache-dir", "--disable-pip-version-check", "--quiet"]
+        subprocess.run([*pip, "--require-hashes", "--only-binary=:all:", "-r",
+                        str(ROOT / "requirements" / "research.lock")], check=True)
+        subprocess.run([*pip, "--no-deps", str(wheel.resolve())], check=True)
+        subprocess.run([str(py), "-m", "pip", "check"], check=True)
         for rel in PRUNE:
             shutil.rmtree(stage / "python" / rel, ignore_errors=True)
         for d in (stage / "python").rglob("__pycache__"):

@@ -1,0 +1,2 @@
+# The `browser` extra: the Playwright runs under spike/.
+playwright==1.66.1
