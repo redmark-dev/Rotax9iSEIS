@@ -203,10 +203,10 @@ describe("capability gating", () => {
   });
 
   it("names the engine build in About, and warns before exporting a damaged configuration", async () => {
-    state.caps = { ...SERVER, engine_version: "1.3.10", host_version: "1.3.10-config2" };
+    state.caps = { ...SERVER, engine_version: "1.3.10", host_version: "1.3.10-ems1" };
     state.damaged = { "aircraft_config.json": { reason: "not_json" } };
     renderAt("/settings?tab=app", <Settings />);
-    expect((await screen.findByTestId("app-engine-build")).textContent).toContain("1.3.10-config2");
+    expect((await screen.findByTestId("app-engine-build")).textContent).toContain("1.3.10-ems1");
     expect((await screen.findByTestId("damaged-export")).textContent).toContain("It will be included exactly as it is");
   });
 });

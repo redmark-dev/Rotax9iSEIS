@@ -36,5 +36,5 @@ __version__ = "1.3.10"
 # (Spec 01 §7, v0.46): a build that changes no stored analysis keeps the
 # engine version. Shown to the pilot and in logs; never compared, and never
 # a reason to re-analyse.
-__build__ = "1.3.10-config2"
+__build__ = "1.3.10-ems1"
 __author__  = "Slingology EIS Research"
