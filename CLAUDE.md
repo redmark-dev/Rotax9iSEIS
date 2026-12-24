@@ -87,9 +87,9 @@ npx vitest run        # run the complete web suite (495 passing at the 2026-12-2
 npm run build         # server-mode UI → web/dist/, which `slingology-eis serve` serves
 npm run build:browser # the static site for the browser mode (UI, runtime.json, Pyodide, wheel)
 npm run dev:browser   # browser mode under Vite, engine wheel built into public/engine/
-# SECURITY (2026-12-23): the pinned Vite 8.3.0 has a critical dev-server advisory.
-# Avoid running npm run dev / dev:browser until Vite is patched to >=8.3.7.
-# In particular never expose the dev server using --host or server.host.
+# SECURITY: Vite is ~8.3.8, which fixes the critical dev-server advisory GHSA-p4f5-76q4-ffq7
+# (fixed in 8.3.7). Keep the dev server on localhost all the same: never start it with --host
+# or set server.host, and don't lower Vite below 8.3.7. Run `npm audit` after any dependency change.
 ```
 
 Verify UI changes live in both modes: `slingology-eis serve` and open
