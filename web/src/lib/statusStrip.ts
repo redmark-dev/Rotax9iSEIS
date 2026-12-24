@@ -79,30 +79,3 @@ export function interpretRuns(spans: Span[]) {
     if (run.exit) run.exit.interpretation = "Ambiguous · " + reason;
   }
 }
-
-// No nearest-neighbor extrapolation over gaps, including the change bracket itself.
-export function spanAt(spans: Span[], t: number) {
-  let lo = 0, hi = spans.length;
-  while (lo < hi) {
-    const mid = (lo + hi) >> 1;
-    if (spans[mid].start <= t) lo = mid + 1;
-    else hi = mid;
-  }
-  const span = spans[lo - 1];
-  return span && t <= span.end ? span : undefined;
-}
-
-export function bitAt(spans: Span[], t: number): BitState {
-  return spanAt(spans, t)?.state ?? "unknown";
-}
-
-export function clusters(changes: Change[], start: number, end: number, width: number) {
-  const groups: Change[][] = [];
-  for (const change of changes) {
-    if (change.at < start || change.at > end) continue;
-    const group = groups.at(-1);
-    if (group && (change.at - group[0].at) * width < 32 * (end - start)) group.push(change);
-    else groups.push([change]);
-  }
-  return groups;
-}

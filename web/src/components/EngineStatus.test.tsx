@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { EngineStatusPage, EngineStatusRow } from "../types/contract";
-import { appendPage, bitAt, clusters, interpretRuns, type Overview } from "../lib/statusStrip";
+import { appendPage, interpretRuns, type Overview } from "../lib/statusStrip";
 import type { Timeline } from "../lib/useTimeline";
 import { TimelinePanel } from "./TimelinePanel";
 import { EngineStatus } from "./EngineStatus";
@@ -35,12 +35,8 @@ it("preserves page-cut edges once and leaves gaps unfilled", () => {
   appendPage(v, [before]);
   appendPage(v, [before, changed, returned, { ...sample(8,true), continuous: false }, sample(9,true)]);
   expect(v.changes.map(c => c.selection)).toEqual(["edge", "return"]);
-  expect(bitAt(v.spans, 2)).toBe("clear");
-  expect(bitAt(v.spans, 1.5)).toBe("unknown");
-  expect(bitAt(v.spans, 6)).toBe("unknown");
-  expect(bitAt(v.spans, 8.5)).toBe("set");
-  expect(clusters(v.changes, 0, 120, 320)).toHaveLength(1);
-  expect(clusters(v.changes, 0, 4, 320)).toHaveLength(2);
+  // Nothing is claimed between samples of a change (1–2, 2–3) or across the gap (3–8).
+  expect(v.spans.map(s => [s.start, s.end, s.state])).toEqual([[1, 1, "set"], [2, 2, "clear"], [3, 3, "set"], [8, 9, "set"]]);
 });
 
 it("leaves the chart alone without support, starts off and reads only the selected bracket", async () => {
@@ -190,7 +186,7 @@ it("infers only complete supported cycles and preserves adjacent short cycles", 
   const v = interpret([before, changed, returned, sample(4, false, "down"), sample(5, true, "up")]);
   expect(v.spans.map(s => s.inferred)).toEqual(["ECO", "POWER", "ECO", "POWER", "ECO"]);
   expect(v.changes.map(c => c.selection)).toEqual(["edge", "return", "down", "up"]);
-  expect(bitAt(v.spans, 1.5)).toBe("unknown");
+  expect(v.spans.map(s => [s.start, s.end])).toEqual([[1, 1], [2, 2], [3, 3], [4, 4], [5, 5]]);
   for (const partial of [[before, changed], [changed, returned]]) {
     expect(interpret(partial).changes[0].interpretation).toMatch(/incomplete/);
   }

@@ -1,6 +1,6 @@
 # SlingologyEIS — Rotax iS Engine Analytics
 
-**Version 1.3.2** (engine 1.3.2) — check yours with `slingology-eis --version`.
+**Engine 1.3.10 · application build 1.3.10-config2** — check the engine with `slingology-eis --version` and the exact build/commit in Settings → App → About.
 
 Free, open-source engine health analytics for Rotax iS FADEC-controlled aircraft engines
 (912iS, 915iS, 916iS), built for how these engines actually work rather than retrofitted
@@ -14,18 +14,18 @@ It runs in three ways over the same engine, and every way your logs stay in your
 read where they are, never copied or uploaded unless you turn on Google Drive sync, which copies
 them to your own Drive:
 
-- **In your browser**, from https://alchemygeek.github.io/Rotax9iSEIS/app/ — nothing to install. The analysis runs inside the
+- **In a browser**, using a trusted browser build of `redmark-dev/Rotax9iSEIS` once published — nothing to install. The analysis runs inside the
   browser (Python under Pyodide, in a Web Worker) and your workspace lives in the browser's own
   storage.
 - **As a local server on your own computer** — `pip install`, then `slingology-eis serve`, then
   open it in a browser. Nothing listens on the network.
 - **As a Claude Desktop extension** — one `.mcpb` file from the
-  [latest release](https://github.com/AlchemyGeek/Rotax9iSEIS/releases/latest), nothing else to
+  [redmark-dev releases](https://github.com/redmark-dev/Rotax9iSEIS/releases), once the relevant `.mcpb` artifact is published; nothing else to
   install. Your own Claude investigates your engine with EIS's instruments and writes the
   investigation as a notebook; the EIS pages run at `127.0.0.1:8420` while Desktop is open. See
   *Investigations* below.
 
-**Status:** 1.3.2 lists **ground runs** (engine run, never airborne) as *Ground session* flights kept out of the reference, keeps **short flights** as ordinary flights, and makes workspaces built by uploading files work fully (preview, Include, Skipped details). 1.3.1 names each flight's **hour meters** — Tach, Hobbs, CAN engine time — start to end, and
+**Status:** Current stable baseline (engine 1.3.10, build 1.3.10-config2) adds Dynon SkyView aircraft configuration in Settings → Aircraft, per-recording configuration assessments, and Rotax SkyView ECU lane-check evidence where the recording supports it. Recording removal is permanently disabled: use Exclude / Include to manage analyses, or create a new workspace from the recordings you want to retain. Ground sessions and short flights are retained as flights and can be excluded from reference calculations as appropriate. Earlier milestones: 1.3.2 lists **ground runs** (engine run, never airborne) as *Ground session* flights kept out of the reference, keeps **short flights** as ordinary flights, and makes workspaces built by uploading files work fully (preview, Include, Skipped details). 1.3.1 names each flight's **hour meters** — Tach, Hobbs, CAN engine time — start to end, and
 takes an AXIS flight's ending engine hours from its tach reading. 1.3.0 reads **Dynon SkyView** logs (`USER_LOG_DATA` CSVs): every power cycle is its
 own flight, a rolling download that repeats or extends earlier flights never duplicates them, and
 the Rotax ECU's CAN readings are preferred. It also takes a flight's local time from its
@@ -65,7 +65,7 @@ Garmin AXIS); the acceptance case is its takeoff rpm oscillation
 916iS are verified against their Operators Manuals. Analytics topics validated on the 916iS are
 marked *unverified* on the other engines until data from such an aircraft exists.
 
-**Pilot documentation:** https://alchemygeek.github.io/Rotax9iSEIS/ — what EIS tells you and why,
+**Pilot documentation:** see this repository's `docs/` and `docs/specs/` until a redmark-dev documentation site is published — what EIS tells you and why,
 concept by concept, with walkthroughs. This README covers getting the app running; the `?` on every
 topic card explains what that topic measures. See [CHANGELOG.md](CHANGELOG.md) for what each
 release contains and [BACKLOG.md](BACKLOG.md) for what's next.
@@ -100,7 +100,7 @@ in-browser mode on iPad is not a current target.) Investigations need Claude Des
 
 ## Running it in your browser
 
-Open https://alchemygeek.github.io/Rotax9iSEIS/app/. The first visit downloads the engine (about
+Open the redmark-dev browser application **only after its deployment URL is verified**; no current hosted address is asserted by this README. The first visit downloads the engine (about
 30 MB: the Pyodide runtime, numpy, pandas and SlingologyEIS) and keeps it; after that the app
 opens in a few seconds and works with no network. When a new version is published, the next
 visit with a network switches to it and says *Updated to version …* once.
@@ -122,7 +122,7 @@ visit with a network switches to it and says *Updated to version …* once.
 Python 3.10 or later.
 
 Download the `slingology_eis-….whl` file from the latest
-[release](https://github.com/AlchemyGeek/Rotax9iSEIS/releases), then:
+[release](https://github.com/redmark-dev/Rotax9iSEIS/releases) **when a matching wheel has been published**, then:
 
 ```bash
 pip install slingology_eis-*.whl
@@ -158,9 +158,9 @@ build`, Node.js 20 or later) before `serve` — see *For developers*.
    them again.
 3. **Analyze.** Sync tells you what it found — *"Found N new logs. Analyze now?"* — and analyses
    with per-flight progress when you say yes. A large first folder takes a minute or two. Logs
-   that are not flights (a ground run, a flight shorter than 10 minutes, a log with a gap in it)
-   are listed under *Skipped* with the reason, and can be included; a file the app can't read is
-   listed as *Unreadable* with the reason.
+   including ground runs and flights shorter than 10 minutes, are retained as flights. Logs that cannot be analyzed
+   are listed with a reason, and a file the app can't read is listed as *Unreadable*. Use Exclude / Include to manage
+   whether an existing recording contributes to reference analysis; destructive recording removal is disabled.
 4. **Read.** Each flight has a timeline chart (zoom to ten minutes or less for every reading; a
    selected limit event is marked where it started and where it reached its worst value), an events table (Operators Manual limits and CAS
    alerts), and a card per analytics topic. **Events** shows every occurrence of each limit and
@@ -449,7 +449,7 @@ weather band; `06_phase_regression.py` is the snapshot tool above. The `notebook
 
 `docs/ROTAX 91XiS Engine Data Analytics.md` (Edition 0.5) records the analytical methodology,
 findings, open questions and design decisions behind the toolkit. It is also published on the
-documentation site: https://alchemygeek.github.io/Rotax9iSEIS/reference/research-paper/
+historical research paper (see `docs/research/` in this repository where available)
 
 ---
 

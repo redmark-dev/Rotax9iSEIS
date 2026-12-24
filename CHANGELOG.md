@@ -15,7 +15,7 @@ flights whose stored result predates the running engine. Web-only changes don't 
 
 ---
 
-## 1.3.10, build `1.3.10-config2` — candidate, December 23, 2026
+## 1.3.10, build `1.3.10-config2` — December 23, 2026
 
 **SkyView configuration integrity; recordings can no longer be removed** (issue #32 on the
 `redmark-dev/Rotax9iSEIS` fork: CR-003, CR-005, CR-006 and CR-011; Spec 19 v0.10, Spec 02 v0.35,
@@ -59,6 +59,8 @@ the first change or Sync.
 
 ### Under the surface
 
+- A request to the app that leaves out a needed value says which one, instead of reporting an
+  internal error (issue #33, Spec 01 v0.47).
 - Workspace documents are replaced whole, so another window never reads half a file. The page, Claude
   Desktop and the command line take turns changing the configuration.
 
@@ -117,6 +119,40 @@ qualify this release, re-analysis changes no lane-check outcome and no lane-off 
   synthetic CAS logs and source review. The Garmin CAS path is unchanged.
 - The bit-19 meaning comes from the MGL RDAC CAN manual (Table 7); the Rotax display interface
   specification has not been obtained.
+
+## 1.3.3 to 1.3.9 — December 17–22, 2026
+
+One entry for seven engine versions, written afterwards (issue #33) from their commits and specs;
+none had its own. Together they took the `redmark-dev/Rotax9iSEIS` fork from 1.3.2 to the lane check
+that 1.3.10 corrects.
+
+**Existing workspaces:** each version offered to re-analyse stored flights at the next Sync. Only
+1.3.4 changed a limit check: re-analysis can add a cold-oil event to an existing flight.
+
+### Engine
+
+| Version | Date | Change |
+|---|---|---|
+| 1.3.3 | December 17 | Each analysis records how often its log was sampled, and how much was filled in on the 1-second grid. The Flight page says so, and warns when a log is too coarse to show short spikes (issue #8, Spec 01 v0.36) |
+| 1.3.4 | December 17 | **Cold oil at takeoff is flagged.** The 912iS, 915iS and 916iS limit named a phase that is never detected, so it never fired |
+| 1.3.5 | December 17 | SkyView's *fuel remaining*, the EFIS's own estimate, is its own channel. The Fuel chart offers no channel the log doesn't record (Spec 01 v0.38) |
+| 1.3.6 | December 17 | The Electrical chart shows the ECU's lane A and lane B voltages from SkyView (Spec 01 v0.39) |
+| 1.3.7 | December 17 | SkyView recordings keep the time given by GPS, and a flight's identity survives a longer download of the same recording (issue #7, Spec 01 v0.41) |
+| 1.3.8 | December 18 | **SkyView configuration:** import the aircraft's settings files, and the app says for which recordings the fuel-pressure reading is qualified. No value or limit result changes (issue #7, Spec 19 v0.8) |
+| 1.3.9 | December 18 | **SkyView lane-check evidence** from the engine computer's status words. Garmin's lane check is unchanged (issue #9, Spec 01 v0.40) |
+
+### Pages, with no change of engine version
+
+- Running after the last landing is shown as *cool-down* on the timeline. Stored phases are unchanged.
+- The Flight page shows the route found from the track for SkyView and AXIS logs too.
+- The log preview says why a log couldn't be loaded.
+- An optional, experimental reading of SkyView's engine status on the timeline, off by default. The
+  manufacturer hasn't confirmed its meaning (issue #23).
+- The timeline header, the chart and the status strip keep one time window, while channels load and
+  from one recording to the next. Short windows show seconds (issues #23, #30).
+- Every value in the timeline's hover box names its channel (issue #27).
+
+---
 
 ## 1.3.2 — December 16, 2026
 

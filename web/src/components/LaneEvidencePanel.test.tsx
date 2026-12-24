@@ -5,7 +5,7 @@ import { LaneEvidencePanel, LaneSamplesPanel } from "./LaneEvidencePanel";
 import type { LaneCheckSummary } from "../types/contract";
 
 // The card's wording is the engine's summary (get_flight.lane_check, Spec 01 §8.6.1 v0.45).
-const summary = (outcome: LaneCheckSummary["outcome"], text: string, reason: string | null = null): LaneCheckSummary => ({
+const summary = (outcome: LaneCheckSummary["outcome"], text: string, reason: LaneCheckSummary["reason"] = null): LaneCheckSummary => ({
   source: "skyview_device_status", rule: "v0.45", outcome, reason, mutual_loss: false, unconfirmed: false,
   ecu_alerts_recorded: false, text });
 

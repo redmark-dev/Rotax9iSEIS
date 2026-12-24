@@ -101,6 +101,13 @@ class RpcError(Exception):
         self.message = message
 
 
+class _Params(dict):
+    """A request's parameters. Looking up one that wasn't sent is the
+    caller's mistake, not an internal error (Spec 01 §7)."""
+    def __missing__(self, key):
+        raise RpcError("BAD_PARAMS", f"expected {key}")
+
+
 # The codes the dispatcher itself produces. Operations add their own
 # (NOT_FOUND, BAD_PARAMS, EXPORT_FAILED, …) through the same RpcError.
 ERROR_CODES = {
@@ -111,6 +118,7 @@ ERROR_CODES = {
     # Spec 04 §9.5: a mode-specific operation called in a host that doesn't
     # support it. Reserved; nothing produces it yet.
     "UNSUPPORTED_IN_HOST": "the operation isn't available in this host",
+    "BAD_PARAMS": "a parameter the operation needs wasn't sent",
     "INTERNAL_ERROR": "an unexpected error inside an operation",
     # Spec 06 §10.2: a study imported without any of its flights holds the
     # sender's results and can't be run or edited (Run this on my flights).
@@ -4503,6 +4511,7 @@ def dispatch(op: str, params: dict, ctx: dict) -> Any:
     Returns the result or raises RpcError; anything else an operation
     raises comes back as INTERNAL_ERROR."""
     _check(op, ctx)
+    params = _Params(params) if isinstance(params, dict) else params
     if "drive_ref" in ctx:
         ctx["drive_ref"]["ctx"] = ctx
     try:
@@ -4525,6 +4534,7 @@ async def dispatch_async(op: str, params: dict, ctx: dict) -> Any:
     """`dispatch` for a transport with an event loop (the browser worker):
     a resumable operation is awaited, pausing at each file request."""
     _check(op, ctx)
+    params = _Params(params) if isinstance(params, dict) else params
     try:
         result = _OPS[op](params, ctx)
         if inspect.iscoroutine(result):

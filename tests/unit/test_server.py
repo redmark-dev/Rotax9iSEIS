@@ -2237,6 +2237,45 @@ def test_dispatcher_errors_have_distinct_codes(registry_server):
     assert {"UNKNOWN_OP", "NO_ACTIVE_WORKSPACE", "UNSUPPORTED_IN_HOST"} <= set(host.ERROR_CODES)
 
 
+@pytest.mark.parametrize("op, missing", [
+    ("get_flight", "flight_id"), ("lane_samples", "flight_id"), ("get_flight_series", "flight_id"),
+    ("exclude_flight", "flight_id"), ("switch_workspace", "workspace_id"), ("delete_workspace", "workspace_id"),
+    ("save_filter", "filter"), ("save_workspace_settings", "settings"), ("import_files", "files"), ("set_reference", "metric_id")])
+def test_a_missing_parameter_is_the_callers_error(registry_server, op, missing):
+    """CR-013 (issue #33), Spec 01 v0.47 §7: named, and nothing is changed."""
+    assert rpc(registry_server, "create_workspace", {"name": "One", "engine_model": "916iS"})["ok"]
+    before = rpc(registry_server, "list_workspaces", {})["result"]
+    r = rpc(registry_server, op, {})
+    assert not r["ok"] and r["error"] == {"code": "BAD_PARAMS", "message": f"expected {missing}"}
+    assert rpc(registry_server, "list_workspaces", {})["result"] == before
+
+
+def test_no_operation_calls_a_missing_parameter_an_internal_error(isolated_packaged_home):
+    """Every operation with no parameters. Drive and sign-in are left out:
+    they reach the network."""
+    h = InProcess()
+    internal = []
+    for op in sorted(host._OPS):
+        if op.startswith("drive_"):
+            continue
+        assert rpc(h, "create_workspace", {"name": op, "engine_model": "912iS"})["ok"], op
+        r = rpc(h, op, {})
+        internal += [(op, r["error"]["message"])] if not r["ok"] and r["error"]["code"] == "INTERNAL_ERROR" else []
+    assert internal == []
+
+
+def test_an_operations_own_keyerror_is_still_internal(isolated_packaged_home, monkeypatch):
+    """Only the request's own parameters: a KeyError inside an operation is a
+    defect and stays one, and a request without `params` still works."""
+    def broken(params, ctx):
+        return {}["flight_id"]
+    monkeypatch.setitem(host._OPS, "get_flight", broken)
+    h = InProcess()
+    r = rpc(h, "get_flight", {"flight_id": "f"})
+    assert r["error"]["code"] == "INTERNAL_ERROR" and "KeyError" in r["error"]["message"]
+    assert host.reply({"op": "get_capabilities", "params": None}, h.ctx)["ok"]
+
+
 def test_host_and_http_transport_stay_apart():
     """The host knows nothing about HTTP; server.py holds no operations and
     reaches the workspace layer only through the host."""

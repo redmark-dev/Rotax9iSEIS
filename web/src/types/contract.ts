@@ -184,11 +184,12 @@ export interface LaneInterval {
   rpm_median: number;
   in_runup_band: boolean;
 }
+export type LaneReason = "no_status_channels" | "no_decoder" | "coarse_sampling" | "status_unavailable" | "no_stationary_run"
+  | "no_takeoff" | "simultaneous_loss";
 export interface LaneEvidence {
   source: "skyview_device_status";
   outcome: "both" | "one" | "none" | "unable_to_assess";
-  reason?: "no_status_channels" | "no_decoder" | "coarse_sampling" | "status_unavailable" | "no_stationary_run" | "no_takeoff"
-    | "simultaneous_loss";
+  reason?: LaneReason;
   recording_interval_s: number | null;
   intervals: LaneInterval[];   // exclusive rows only: a lane read as switched off
   /** v0.45 (#31): rows with bit 19 in both valid words. Absent on analyses stored before 1.3.10 (not evaluated). */
@@ -204,7 +205,7 @@ export interface LaneCheckSummary {
   source: "skyview_device_status" | "cas" | null;
   rule: "v0.45" | "legacy" | null;
   outcome: "both" | "one" | "none" | "unable_to_assess" | null;
-  reason: string | null;
+  reason: LaneReason | "legacy_needs_reanalysis" | null;
   mutual_loss: boolean | null;   // null: not evaluated (legacy or no evidence)
   unconfirmed: boolean | null;
   ecu_alerts_recorded: boolean;

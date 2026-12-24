@@ -84,7 +84,7 @@
               "source": { "enum": ["skyview_device_status", "cas", null] },
               "rule": { "enum": ["v0.45", "legacy", null] },
               "outcome": { "enum": ["both", "one", "none", "unable_to_assess", null] },
-              "reason": { "type": ["string", "null"] },
+              "reason": { "enum": ["no_status_channels", "no_decoder", "coarse_sampling", "status_unavailable", "no_stationary_run", "no_takeoff", "simultaneous_loss", "legacy_needs_reanalysis", null] },
               "mutual_loss": { "type": ["boolean", "null"] },
               "unconfirmed": { "type": ["boolean", "null"] },
               "ecu_alerts_recorded": { "type": "boolean" },

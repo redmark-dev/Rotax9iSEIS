@@ -225,6 +225,26 @@ def test_summary(ev, cas, recorded, want):
     assert "✓" not in s["text"] and "pass" not in s["text"]
 
 
+def test_the_contract_names_every_reason_and_no_other():
+    """Gemini I-03 (issue #33): the reasons are a closed list, the same in the
+    engine, the schemas and web/src/types/contract.ts. A stored reason this
+    version doesn't know is still worded, never an error."""
+    import re
+    from slingology_eis import lane_check as lc
+    stored = set(re.findall(r'unable\("(\w+)"\)', Path(lc.__file__).read_text()))
+
+    def enum(schema):
+        text = Path(f"contract/schema/{schema}.schema.json").read_text()
+        return set(json.loads(re.search(r'"reason": \{ "enum": (\[[^\]]*"no_decoder"[^\]]*\])', text)[1]))
+    assert set(lc._REASON_TEXT) == stored | {"legacy_needs_reanalysis"}
+    assert enum("ecu_analysis") == set(lc._REASON_TEXT) | {None}
+    assert enum("flight_analysis") == stored
+    web = re.search(r"export type LaneReason = ([^;]+);", Path("web/src/types/contract.ts").read_text())[1]
+    assert set(re.findall(r'"(\w+)"', web)) == stored
+    later = summarize({**_EV, "outcome": "unable_to_assess", "reason": "a_later_one", "intervals": []}, None, False)
+    assert later["text"].startswith("can't tell — insufficient data")
+
+
 def test_every_surface_says_the_same(tmp_path, capsys):
     """Spec 01 §8.5 v0.45: the summary, the topic line, get_flight, the MCP
     flight tool, eis.flight_info and the CLI ecu output carry one wording."""
