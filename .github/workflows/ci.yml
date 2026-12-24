@@ -1,12 +1,18 @@
 # Spec 04 v0.8 §9.7 / §10 step 5 — CI. On every push and pull request:
-# the Python suite (with the private test logs when the secret is set,
-# otherwise the unit set — the real-data tests skip), the web type check,
-# lint and tests, the three-way conformance (in-process, HTTP, Pyodide in
-# Node — part of the Python suite), and the wheel and static-site builds,
-# kept as artifacts. On a tag v*: the wheel and the site zip are attached
-# to the GitHub release. Spec 16 §7: the Claude Desktop extension (.mcpb),
-# built from that wheel on one macOS runner per architecture, kept as an
-# artifact and attached to the release beside them (unsigned).
+# the Python suite, the web type check, lint and tests, the three-way
+# conformance (in-process, HTTP, Pyodide in Node — part of the Python
+# suite), and the wheel and static-site builds, kept as artifacts. Spec 16
+# §7: the Claude Desktop extension (.mcpb), built from that wheel on one
+# macOS runner per architecture, kept as an artifact (unsigned). On a tag
+# v*, the release job attaches the wheel, the site zip and the extensions
+# to the GitHub release; it is the only job that may write.
+#
+# No private data: the tests run on recordings the test suite builds itself,
+# plus the committed excerpts described in tests/fixtures/README.md. Tests that need real flight logs
+# skip; running them is a separate, owner-controlled activity.
+#
+# Toolchain: .python-version, .nvmrc and requirements/*.lock. Actions are
+# pinned to full commit SHAs.
 name: CI
 
 on:
@@ -14,50 +20,38 @@ on:
   pull_request:
 
 permissions:
-  contents: write   # attaching release assets on a tag
+  contents: read
 
 jobs:
   build-and-test:
     runs-on: ubuntu-latest
     timeout-minutes: 60
-    env:
-      HAS_TEST_DATA: ${{ secrets.EIS_TEST_DATA_TOKEN != '' }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
-          python-version: "3.12"
+          python-version-file: .python-version
           cache: pip
+          cache-dependency-path: requirements/*.lock
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: "22"
+          node-version-file: .nvmrc
           cache: npm
           cache-dependency-path: web/package-lock.json
 
-      # The private flight logs (CLAUDE.md): only when the secret is set,
-      # e.g. not on pull requests from forks.
-      - name: Check out the test logs
-        if: env.HAS_TEST_DATA == 'true'
-        uses: actions/checkout@v4
-        with:
-          repository: AlchemyGeek/EIS-Test-Data
-          token: ${{ secrets.EIS_TEST_DATA_TOKEN }}
-          path: eis-test-data
-      - name: Link the test logs
-        if: env.HAS_TEST_DATA == 'true'
-        run: mkdir -p data && ln -sfn "$PWD/eis-test-data" data/logs
-
       - name: Install
         run: |
-          python -m pip install --upgrade pip
-          pip install -e ".[dev]"
+          python -m pip install --require-hashes -r requirements/build.lock
+          python -m pip install --require-hashes -r requirements/dev.lock
+          python -m pip install --no-deps --no-build-isolation -e .
+          python -m pip check
           (cd web && npm ci)
 
       # Pyodide's numpy/pandas wheels, for the Node conformance run and the
       # static site (fetched once from the pinned release, hash-checked).
-      - uses: actions/cache@v4
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: web/node_modules/.pyodide-packages
           key: pyodide-packages-${{ hashFiles('PYODIDE_VERSION') }}
@@ -81,19 +75,10 @@ jobs:
           cp _site/engine/*.whl artifacts/
           (cd _site && zip -qr ../artifacts/slingology-eis-site.zip .)
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: slingology-eis
           path: artifacts/
-
-      - name: Attach to the release
-        if: startsWith(github.ref, 'refs/tags/v')
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 \
-            || gh release create "$GITHUB_REF_NAME" --title "SlingologyEIS ${GITHUB_REF_NAME#v}" --notes "See CHANGELOG.md."
-          gh release upload "$GITHUB_REF_NAME" artifacts/* --clobber
 
   extension:
     needs: build-and-test
@@ -107,17 +92,17 @@ jobs:
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
-          python-version: "3.12"
+          python-version-file: .python-version
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: "22"
+          node-version-file: .nvmrc
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: slingology-eis
           path: artifacts/
@@ -126,19 +111,37 @@ jobs:
       # the bundled engine imports with its UI.
       - name: Build the extension
         run: |
-          pip install -e .
+          python -m pip install --require-hashes -r requirements/build.lock
+          python -m pip install --require-hashes -r requirements/research.lock
+          python -m pip install --no-deps --no-build-isolation -e .
           python scripts/build_extension.py --wheel artifacts/slingology_eis-*.whl --out ext --arch ${{ matrix.arch }}
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: slingology-eis-extension-${{ matrix.arch }}
           path: ext/*.mcpb
 
+  release:
+    # Runs when the site and wheel were built, whether or not both extension
+    # builds were: each set of files is attached if it exists.
+    needs: [build-and-test, extension]
+    if: ${{ !cancelled() && startsWith(github.ref, 'refs/tags/v') && needs.build-and-test.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write   # attaching release assets
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: slingology-eis*
+          path: release-files/
+          merge-multiple: true
+
       - name: Attach to the release
-        if: startsWith(github.ref, 'refs/tags/v')
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         run: |
           gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 \
             || gh release create "$GITHUB_REF_NAME" --title "SlingologyEIS ${GITHUB_REF_NAME#v}" --notes "See CHANGELOG.md."
-          gh release upload "$GITHUB_REF_NAME" ext/*.mcpb --clobber
+          gh release upload "$GITHUB_REF_NAME" release-files/* --clobber

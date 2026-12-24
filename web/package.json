@@ -3,6 +3,9 @@
   "private": true,
   "version": "0.0.0",
   "type": "module",
+  "engines": {
+    "node": ">=24.24.0 <25"
+  },
   "scripts": {
     "dev": "vite",
     "dev:browser": "npm run engine && EIS_HOST=browser vite",
@@ -20,7 +23,7 @@
     "echarts": "^6.1.0",
     "react": "^19.2.8",
     "react-dom": "^19.2.8",
-    "react-router-dom": "^7.18.4"
+    "react-router-dom": "^7.18.8"
   },
   "devDependencies": {
     "@testing-library/dom": "^10.4.2",
