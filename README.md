@@ -1,3 +1,17 @@
+# Repository Archived — December 25, 2026
+
+**Rotax9iSEIS is no longer under active development.**
+
+Development has transitioned to AeroEIS — Aircraft Engine Intelligence, an independent project.
+
+This repository is retained for historical reference, including its source code, commit history, issues, pull requests and engineering milestones.
+
+- No further development or maintenance will occur here.
+- All active development has migrated to AeroEIS.
+- Existing copyright notices, attribution and MIT licensing remain unchanged.
+
+The successor repository is currently private.
+
 # SlingologyEIS — Rotax iS Engine Analytics
 
 **Engine 1.3.10 · application build 1.3.10-ems1** — check the engine with `slingology-eis --version` and the exact build/commit in Settings → App → About.
